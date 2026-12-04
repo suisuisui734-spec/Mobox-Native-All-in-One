@@ -187,4 +187,40 @@ public class RuntimeArchiveExtractorTest {
         assertEquals("do not delete",new String(Files.readAllBytes(keep),"UTF-8"));
         assertFalse(Files.exists(stale));
     }
+    private File tarWithRepeatedDirectoryAndFiles(File dir, String name) throws Exception {
+        File f = new File(dir, name);
+        try (TarArchiveOutputStream out = new TarArchiveOutputStream(new FileOutputStream(f))) {
+            for (int i = 0; i < 2; i++) {
+                TarArchiveEntry directory = new TarArchiveEntry("var/lock/");
+                directory.setMode(0755);
+                out.putArchiveEntry(directory);
+                out.closeArchiveEntry();
+            }
+            byte[][] versions = {
+                    "first-version".getBytes("UTF-8"),
+                    "second-version".getBytes("UTF-8")
+            };
+            for (byte[] data : versions) {
+                TarArchiveEntry file = new TarArchiveEntry("var/lock/status");
+                file.setSize(data.length);
+                file.setMode(0644);
+                out.putArchiveEntry(file);
+                out.write(data);
+                out.closeArchiveEntry();
+            }
+            out.finish();
+        }
+        return f;
+    }
+
+    @Test public void acceptsRepeatedTarDirectoryAndUsesLastRegularFileEntry() throws Exception {
+        File temp = Files.createTempDirectory("mobox-tar-duplicates").toFile();
+        File root = RuntimeArchiveExtractor.extractTar(
+                tarWithRepeatedDirectoryAndFiles(temp, "duplicates.tar"), new File(temp, "root"));
+
+        assertTrue(new File(root, "var/lock").isDirectory());
+        assertEquals("second-version", new String(
+                Files.readAllBytes(new File(root, "var/lock/status").toPath()), "UTF-8"));
+    }
+
 }
