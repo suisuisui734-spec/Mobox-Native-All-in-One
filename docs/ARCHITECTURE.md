@@ -1,53 +1,57 @@
-# Target architecture
+# Mobox Native All-in-One architecture
 
-## Objective
+## Runtime stack
 
-Deliver one Android APK that embeds and supervises the components needed to run Windows x86/x86_64 software on ARM64 Android. The APK must not require a separately installed Termux, Termux:X11, or input-bridge application.
+1. **Android application host** — app lifecycle, storage, UI, container settings, log collection, process supervision and launcher.
+2. **Android/Bionic native layer** — ARM64 PRoot and Android/Bionic Box64 host binaries shipped as APK native libraries.
+3. **Linux guest userspace** — app-private ARM64/glibc root filesystem with the guest Box64 binary and its dependencies.
+4. **Windows compatibility** — Wine 11.0 WoW64 x86_64 runtime, extracted from the APK asset into app-private storage; each container owns an isolated Wine prefix.
+5. **Display/input/audio** — embedded X11 integration sourced from the pinned MagicDesk submodule, Android SurfaceView host, touch/keyboard/gamepad mapping and PipeWire/AAudio host path.
+6. **Graphics** — WineD3D from Wine, plus the packaged DXVK 2.7 and VKD3D-Proton 3.2 DLL assets. Renderer selection must be gated by the measured host and guest capabilities.
 
-This is a porting and packaging project. The upstream Mobox shell scripts cannot simply be copied into an Android Activity: their assumptions about Termux paths, package manager, process environment, display server, permissions, and package installation have to be replaced by app-owned services.
+## One-APK startup path
 
-## Runtime layers
+- The first app launch validates and initializes the embedded System Core archive.
+- After the System Core is ready, the app opens the embedded `wine11-wow64-x86_64.tar.zst` asset.
+- The archive is copied to a staging file in app-private storage while calculating SHA-256 and enforcing the exact expected byte count.
+- Only an exact match is promoted to the verified archive name.
+- TAR.ZST extraction is staged separately; the extractor rejects traversal, duplicate entries, hard links and special device/FIFO entries, and only permits guest symlinks contained inside the guest root.
+- Wine's manifest and required executables are checked before the installed marker is committed.
+- Failed extraction removes the partial root but preserves a verified package copy for retry. A successful install removes the temporary package copy.
+- Later launches reuse the marked runtime after revalidating its structure.
 
-1. **Android host app** — lifecycle, permissions, storage locations, process supervision, logs and UI.
-2. **Linux userspace** — an app-private ARM64 userspace with a compatible glibc loader and libraries. It must be reproducible and relocatable.
-3. **CPU translation** — Box64 for x86_64 programs. Box86 is a separate optional path for 32-bit x86 where required; do not assume it can be mixed into every WoW64 layout.
-4. **Windows compatibility** — Wine runtime, Wine prefix creation, registry/configuration, wineserver lifecycle and architecture-aware library paths.
-5. **Display and input** — app-owned display/session integration and touch/gamepad/keyboard input. A companion Termux:X11 APK must not be a runtime requirement.
-6. **Graphics** — a validated Vulkan/OpenGL route per GPU family, plus matching DXVK, VKD3D and/or WineD3D components. Do not package a driver from a different GPU vendor as a generic solution.
-7. **Container manager** — each container owns its prefix, environment variables, display settings, runtime selection and logs.
+The runtime is stored in app-private storage. The APK embeds the base payload; it does not store game files or individual container prefixes inside the APK.
 
-## Android-native packaging requirements
+## How this relates to upstream Mobox
 
-- Install immutable runtime files under app-private storage or a read-only packaged asset image; keep mutable prefixes and user data outside the APK.
-- Extract large archives transactionally: stage, verify checksums, validate required paths, then atomically activate. Never leave a half-installed runtime as the active runtime.
-- Record architecture, version, source URL, license, build flags and SHA-256 for every payload.
-- Keep a component manifest and verify it at startup. UI status must reflect actual checks, not hard-coded success.
-- Use process/session ownership so app shutdown does not leave Wine or display processes orphaned.
-- Capture stdout/stderr and persist bounded logs for installation, wineboot and game launch.
-- Avoid assuming root access. The primary execution path must work under Android's app sandbox.
-- Do not assume Turnip is suitable for Mali GPUs. Select the graphics backend based on verified device capabilities.
+The original Mobox project uses a Termux-hosted glibc environment with Box64/Box86 and selectable Wine packages. This project carries over the Wine + Box64 + glibc + PRoot concepts but replaces the Termux process/package-manager and companion-app assumptions with an Android app-owned implementation.
 
-## Container lifecycle
+This target uses the WoW64 + Box64 path. It does not currently include the classic Box86 path. It is therefore an Android-native Mobox-inspired implementation, not an exact clone of all upstream Mobox runtime modes.
 
-1. Validate that the base runtime is installed and complete.
-2. Create a unique container directory and prefix configuration.
-3. Initialize the prefix with the selected Wine runtime.
-4. Save runtime and graphics selections per container.
-5. Start the display/session service, then wineserver and the requested Windows executable.
-6. Collect process exit status and logs; stop owned child processes on exit.
-7. Preserve the prefix unless the user explicitly removes the container.
+## Build inputs
+
+- PRoot source commit: `c0b2d098469a64a88c0a7e240b1a1dc252988cdb`
+- Box64 source commit: `76a690cf67ccdfd45900751873d972954001b12c`
+- Wine 11.0 WoW64 archive: existing release `wine11-v11.0-b4aceff`, exact size and digest pinned by the application and CI.
+- DXVK 2.7 and VKD3D-Proton 3.2: verified by the graphics packaging script.
+- Embedded X11 source: pinned Git submodule under `third_party/magicdesk-source`.
+
+Wine 11 is reused from a verified existing package; this build path does not compile Wine again.
+
+## GPU constraints
+
+A bundled DXVK or VKD3D DLL is not a host Vulkan driver. DXVK/VKD3D require a functional x86_64 guest Vulkan path through the Linux guest, Box64, and the device's actual Vulkan driver. Mali drivers are vendor/device-specific. Do not select Turnip for Mali as a generic fallback. WineD3D has a separate OpenGL/GLX path which also needs physical-device validation.
 
 ## Definition of done
 
-A release is not complete until all of the following are demonstrated on a real ARM64 Android device:
+A release is not final until a physical ARM64 Android device demonstrates:
 
-- clean install and first launch without Termux or companion APKs;
-- runtime extraction and checksum verification;
-- successful Wine loader invocation and wineboot/prefix initialization;
-- create, edit, start, stop and delete container flows;
-- display, audio, touch, keyboard and gamepad paths;
-- at least one DirectX 9/10/11 test through the selected graphics backend;
-- recovery from interrupted runtime installation;
-- logs that identify the failing layer without crashing the app.
+- clean install and launch without Termux or companion APKs;
+- successful first-launch System Core and Wine 11 installation from APK assets;
+- recovery after interrupted copy/extraction and app restart;
+- Wine prefix initialization and container create/edit/delete;
+- desktop/window presentation, audio, touch, keyboard and gamepad behavior;
+- actual WineD3D output and a measured guest Vulkan route before enabling DXVK/VKD3D;
+- a Windows application or game launching with captured logs and a repeatable test result.
 
-A Gradle build or a screenshot of the UI alone does not satisfy these requirements.
+CI compilation and unit tests are necessary, but they do not replace device testing.
