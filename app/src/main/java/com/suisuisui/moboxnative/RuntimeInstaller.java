@@ -3,6 +3,7 @@ package com.suisuisui.moboxnative;
 import android.content.Context;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 
@@ -73,6 +74,67 @@ public final class RuntimeInstaller {
                 deleteRuntimeChild(versionDirectory, "root.staging");
                 // Keep package.verified so a retry can reuse the already downloaded
                 // archive after its SHA-256 is checked again.
+            }
+        }
+    }
+
+
+    /** Installs the Wine 11 asset already embedded in the APK (no network request). */
+    public static synchronized File installBundled(Context context, RuntimeCatalog.PackageEntry entry,
+                                                    InputStream bundled, ProgressListener progress) throws Exception {
+        if (context == null || entry == null || !WineRuntimeManager.RUNTIME_ID.equals(entry.id)) {
+            throw new IllegalArgumentException("Only the pinned bundled Wine 11 runtime is supported.");
+        }
+        if (bundled == null) throw new IllegalArgumentException("Bundled Wine 11 asset is missing.");
+
+        File versionDirectory = versionDirectory(context, entry);
+        File existing = installedRoot(context, entry);
+        if (existing != null) {
+            bundled.close();
+            notifyProgress(progress, "Wine 11 already installed and validated", 1, 1);
+            return existing;
+        }
+
+        deleteRuntimeChild(versionDirectory, "root.staging");
+        deleteRuntimeChild(versionDirectory, "root");
+
+        notifyProgress(progress, "Copying and verifying bundled Wine 11", 0, entry.sizeBytes);
+        RuntimeManager.importBundledAndVerify(context, entry, bundled,
+                (copied, total) -> notifyProgress(progress,
+                        "Copying and verifying bundled Wine 11", copied, total));
+        notifyProgress(progress, "Extracting Wine 11 into app-private storage", 0, 0);
+
+        File root = null;
+        boolean committed = false;
+        try {
+            root = RuntimeManager.extractVerified(context, entry);
+            notifyProgress(progress, "Validating Wine 11 manifest, wine64 and wineboot", 0, 0);
+            if (!WineRuntimeManager.isValidRoot(root, entry.version)) {
+                throw new IllegalStateException("Bundled Wine 11 manifest, wine64 or wineboot validation failed.");
+            }
+
+            File marker = new File(root, ".mobox-installed");
+            File markerTemporary = new File(root, ".mobox-installed.tmp");
+            try (FileOutputStream out = new FileOutputStream(markerTemporary, false)) {
+                out.write("mobox-runtime-installed-v1\\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            if (!markerTemporary.renameTo(marker)) {
+                throw new IllegalStateException("Cannot commit Wine 11 installation marker.");
+            }
+            if (!WineRuntimeManager.isValidRoot(root, entry.version) || !marker.isFile()) {
+                throw new IllegalStateException("Bundled Wine 11 failed final installation validation.");
+            }
+
+            committed = true;
+            RuntimeManager.deleteVerifiedArchive(context, entry);
+            notifyProgress(progress, "Bundled Wine 11 runtime ready", 1, 1);
+            return root;
+        } finally {
+            if (!committed) {
+                deleteRuntimeChild(versionDirectory, "root");
+                deleteRuntimeChild(versionDirectory, "root.staging");
+                // Keep the verified copy for a safe retry; its digest is checked again.
             }
         }
     }
