@@ -1,62 +1,54 @@
-# Mobox Native
+# Mobox Native All-in-One
 
-Mobox-Native is an independent Android ARM64 Windows-compatibility environment. It is built from pinned upstream components and does **not** copy, repackage, or require the Winlator APK.
+An independent Android ARM64 Windows-compatibility environment based on the useful runtime concepts of the original Mobox project. The distribution target is **one APK**: no separately installed Termux, Termux:X11, Input Bridge, or post-install Wine download.
 
-## Distribution model
+This is not a byte-for-byte port of upstream Mobox. The app owns its Android process lifecycle, private Linux userspace, display/input integration, runtime installer, and per-container Wine prefixes.
 
-The target distribution is **one APK only**. The APK bundles System Core, Wine graphics DLL payloads (DXVK 2.7 and VKD3D-Proton 3.2), and WineD3D through the Wine runtime's built-in implementation. First launch extracts and validates the System Core locally. The Windows compatibility runtime—currently Wine 11 WoW64—is installed separately through Runtime Manager as a verified `.tar.zst` package. Therefore the only large runtime download required for the current configuration is Wine 11; DXVK/VKD3D do not need a separate download.
+## Single-APK distribution
 
-The existing Wine 11 payload from release `v0.1.0` is reused as a verified CI input to make the separate Wine archive. Routine APK builds do not rebuild Wine 11:
-https://github.com/suisuisui734-spec/Mobox-Native/releases/tag/v0.1.0
+The configured CI build embeds these components in one APK:
 
-## Current status
+- **Android host:** Android app, ARM64 native libraries, PRoot and Android/Bionic Box64.
+- **System Core:** ARM64/glibc guest root filesystem and guest Box64.
+- **Windows runtime:** the already-published Wine 11.0 WoW64 archive, copied into the APK unchanged after SHA-256 and size verification.
+- **Graphics payload:** packaged DXVK 2.7 and VKD3D-Proton 3.2 Windows DLLs and notices. WineD3D is provided by Wine itself.
+- **Display and audio:** embedded X11 source integration and the app's PipeWire/AAudio host path.
 
-The app includes container setup, per-container settings, Wine prefix initialization, Wine Explorer desktop mode, game-library workflows, embedded X11 display integration and a PipeWire/AAudio host path. It remains experimental: source integration and CI compilation do not prove that PRoot, Wine, graphics or Windows games work on a physical phone. No physical-device compatibility result is claimed.
+On first launch, the app initializes the bundled System Core, then copies the embedded Wine 11 archive into app-private storage, verifies its SHA-256, extracts it transactionally, and validates the Wine manifest, `wine64`, and `wineboot`. Subsequent launches reuse the validated local installation. Runtime setup does not require network access.
 
-## Implemented in source
+The pinned Wine 11 package is reused from the existing published release; this pipeline does **not** rebuild Wine 11:
+https://github.com/suisuisui734-spec/Mobox-Native/releases/tag/wine11-v11.0-b4aceff
 
-- Native Android dashboard, runtime manager, container workspace lifecycle, complete Windows game-folder import (including nested data/DLL files), EXE selection, and container-sized X11 output.
-- Winlator-inspired container-first navigation: container list with Run and context actions, Shortcuts, Input Controls and Settings pages.
-- Container setup wizard with per-container display resolution, available renderer profile and Box64 preset; tabbed General, Graphics, Wine, Advanced and Games configuration.
-- Container file browser, game folder/EXE import, discovered game shortcuts, safe container duplication/deletion, and persistent app defaults for new containers.
-- Wine Explorer virtual desktop through embedded X11, automatic Wine-prefix initialization before opening Desktop Mode or a Windows game, and a touch keyboard panel for desktop sessions.
-- Optional PipeWire/AAudio host session in both desktop and game sessions; touch controls can be enabled or hidden from Input Controls.
-- Runtime smoke test is optional diagnostics in Settings; it is not a prerequisite for opening the game list. Android emulator/instrumentation tests are intentionally absent from CI.
-- Single APK distribution with APK-bundled System Core and separately installed Wine 11.
-- Runtime archive download/import, digest verification, bounded extraction, manifest and ELF checks.
-- Java PRoot argument-vector builder, Wine prefix initialization flow and Wine process supervisor.
-- Runtime preflight validates the Wineboot PE32+ x86_64 launcher in addition to PRoot, Box64 and Wine ELF files.
-- A Wine prefix is marked ready only after `system.reg`, `user.reg`, `userdef.reg`, and `drive_c/windows` are present; stale readiness markers are rejected.
-- Device-side command smoke test attempting PRoot guest shell, Box64 `--version`, and Wine `--version`.
-- JNI Android-host Vulkan diagnostics (GPU identity, API/driver version, graphics-queue visibility, BC/ETC2/ASTC texture-compression features, swapchain, maintenance5, descriptor-indexing API/extension visibility, robustness2 and push-descriptor extension visibility. Descriptor-indexing feature bits are not yet queried). These are host-side observations, not guest Vulkan support certification.
-- Per-container graphics selection: WineD3D (built into Wine 11), APK-bundled DXVK 2.7 for D3D9/10/11, VKD3D-Proton 3.2 for D3D12, or both. Native DLLs are installed into the container's Wine prefix with backup/restore handling; renderer use is gated by Android Vulkan host feature checks.
-- Android host EGL/OpenGL ES pbuffer probe (vendor, renderer and GLES version); this does not claim guest desktop OpenGL/GLX support.
-- Bounded process-tree termination for the PRoot game process and embedded X11 app_process session.
-- Embedded X11 server source integration from a pinned GPL-3.0 source submodule.
-- Experimental X11 session bridge: app_process launch, session/authentication handshake, X11 connection, Android `SurfaceView`, per-container resolution, Xauthority/socket bind mounts, direct touch/keyboard forwarding, a basic optional on-screen WASD/action-key overlay, and a basic physical gamepad-to-keyboard fallback (left stick/D-pad plus common face/shoulder buttons). This is not XInput/DirectInput emulation.
-- Game EXEs launch with the containing folder as Wine's working directory, so relative DLL and game-data lookups have the correct base path.
-- In-app display of open-source license notices.
+The Wine package is 693,214,606 bytes and its expected SHA-256 is recorded in `RuntimeRepository.java`, the Gradle pre-build verifier, and the CI download step. The workflow refuses to build if the embedded file does not match.
 
-## Remaining blockers before claiming game compatibility
+## Architecture choices and limits
 
-- PRoot, Box64, Wine prefix initialization, and the embedded X11 server have not been proven together on the target physical Android device.
-- The X11 server's Android process startup, Unix socket, Binder handshake, and Vulkan/software surface presentation still require device testing.
-- The WineD3D profile selects Wine's built-in Direct3D DLLs, but the guest OpenGL/GLX rendering path still needs validation on the target device.
-- VKD3D-Proton/Direct3D 12 has not been integrated or validated.
-- The Mali Vulkan driver and required extensions must be measured on the target phone. Turnip is not a generic Mali driver.
-- DXVK/Vulkan and VKD3D-Proton/Direct3D 12 are not integrated. Mali host Vulkan diagnostics do not provide the x86_64 guest Vulkan bridge required by DXVK/VKD3D. The renderer selector therefore exposes only Automatic and WineD3D; unsupported translation layers are not shown.
-- The audio host session is integrated but audio playback, latency and stability require physical-device verification. Gamepad input is mapped to keyboard events, not native XInput/DirectInput emulation; physical mouse pointer events are not yet mapped.
-- Frame pacing, memory pressure, thermal behavior, and a real Windows game compatibility matrix have not been measured.
-
-The launcher checks that the packaged runtime files are present and executable before starting Wine. The optional runtime smoke test is diagnostic only. A successful APK build, Vulkan enumeration, or runtime command smoke test is not a successful game test.
+- Wine 11 WoW64 + Box64 is the selected x86_64 path. The classic Box86-based legacy Mobox path is not currently bundled.
+- The Linux guest uses glibc; the Android host executables are built for Android/Bionic.
+- PRoot provides the guest filesystem view without requiring root.
+- The app embeds its display/input integration rather than requiring a separate Termux:X11 APK.
+- DXVK/VKD3D DLL payloads can be included in the APK, but that alone does not prove an operational guest Vulkan path. Mali support must be measured on the target device. Turnip is not a generic Mali driver.
+- WineD3D uses Wine's built-in implementation; its guest OpenGL/GLX path still requires device validation.
+- Current physical-device testing is not claimed. A successful CI APK build is not proof that Wine boot, desktop rendering, audio, input, DirectX translation, or a Windows game works on a particular phone.
 
 ## Build
 
-The `.github/workflows/build-full-runtime.yml` pipeline builds pinned Android PRoot, Android/Bionic Box64, the ARM64/glibc guest rootfs and the standalone Wine 11 package input. It also downloads and SHA-256 verifies the pinned upstream DXVK 2.7 and VKD3D-Proton 3.2 release archives, packages their Windows DLLs and license files, and stages the resulting graphics asset into the APK. It stages the host executables under `jniLibs/arm64-v8a`, embeds the System Core asset, runs unit tests and emits **one debug APK artifact**. After the PR is merged, a successful build on `main` publishes Wine 11 as a separate immutable release asset and writes its URL, exact size and SHA-256 to `runtime-catalog.json`. A manual workflow dispatch on `main` can also run the publisher.
+GitHub Actions workflow: [Build single Mobox Native APK](.github/workflows/build-full-runtime.yml)
 
-Until that release catalog entry exists, Runtime Manager must show Wine 11 as unavailable. The catalog is intentionally empty by default.
+The workflow builds pinned PRoot and Box64 components, packages the glibc System Core, retrieves and verifies the existing Wine 11 package without rebuilding it, packages the graphics DLLs, and runs:
 
-## Source and licenses
+```bash
+gradle --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
+```
 
-The embedded X11 source is included as a recursively pinned submodule under `third_party/magicdesk-source`. It is GPL-3.0; the corresponding source, root license, third-party notices, and in-app license screen are provided. Wine is LGPL-2.1-or-later, PRoot is GPL-2.0, and Box64 is MIT. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+The APK artifact is named `mobox-native-single-apk`. The pipeline uses JDK 17, Android SDK 36, and the pinned Gradle version in the workflow.
 
+## Device validation still required
+
+Before calling a release final, install it on a physical ARM64 Android device and verify: first-launch extraction, restart/recovery, Wine prefix creation, create/edit/delete container, desktop session, display orientation/resolution, audio, touch/keyboard/gamepad input, WineD3D rendering, Vulkan capability checks, and at least one real Windows application. Record device model, Android build, GPU, logs, and SHA-256 with the test report.
+
+See:
+- [Architecture](docs/ARCHITECTURE.md)
+- [Original Mobox audit](docs/UPSTREAM_MOBOX_AUDIT.md)
+- [Runtime packaging](runtime/README.md)
+- [Third-party notices](THIRD-PARTY-NOTICES.md)
