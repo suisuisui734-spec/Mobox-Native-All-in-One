@@ -116,7 +116,7 @@ public final class RuntimeInstaller {
             File marker = new File(root, ".mobox-installed");
             File markerTemporary = new File(root, ".mobox-installed.tmp");
             try (FileOutputStream out = new FileOutputStream(markerTemporary, false)) {
-                out.write("mobox-runtime-installed-v1\\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.write("mobox-runtime-installed-v1\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 out.getFD().sync();
             }
             if (!markerTemporary.renameTo(marker)) {
