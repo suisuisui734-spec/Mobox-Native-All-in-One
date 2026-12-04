@@ -12,9 +12,22 @@ import java.util.List;
 /** Reads the versioned JSON catalog from the project's raw GitHub endpoint. */
 public final class RuntimeRepository {
     public static final String CATALOG_URL =
-        "https://raw.githubusercontent.com/suisuisui734-spec/Mobox-Native/main/runtime-catalog.json";
+        "https://raw.githubusercontent.com/suisuisui734-spec/Mobox-Native-All-in-One/main/runtime-catalog.json";
+    public static final String WINE11_ASSET = "wine11-wow64-x86_64.tar.zst";
+    public static final String WINE11_SHA256 =
+        "ed22af40b1a393f12703bd0a26dafb8ac5d0f36124892f6daebdc0ad05931bd1";
+    public static final long WINE11_SIZE_BYTES = 693214606L;
+    private static final String WINE11_RELEASE_URL =
+        "https://github.com/suisuisui734-spec/Mobox-Native/releases/download/wine11-v11.0-b4aceff/mobox-wine11-wow64-x86_64.tar.zst";
     private static final int MAX_CATALOG_BYTES = 1024 * 1024;
     private RuntimeRepository() {}
+
+    /** Returns the pinned package metadata for the copy embedded inside this APK. */
+    public static RuntimeCatalog.PackageEntry bundledWine11() throws Exception {
+        return new RuntimeCatalog.PackageEntry(
+            "wine11-wow64", "11.0", "Wine 11 WoW64", "arm64-v8a",
+            new URL(WINE11_RELEASE_URL), WINE11_SHA256, WINE11_SIZE_BYTES, "tar.zst");
+    }
 
     public static List<RuntimeCatalog.PackageEntry> fetch() throws Exception {
         URL url = new URL(CATALOG_URL);
