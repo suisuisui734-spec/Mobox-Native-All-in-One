@@ -1,43 +1,29 @@
-# Single-APK modular system architecture
+# Single APK architecture
 
-Mobox Native ships as **one APK**. There are no separate Online and Bundle APK flavors.
+## Distribution requirement
 
-## APK-bundled System Core
+The distributable application is one APK containing:
 
-The Android build embeds `app/src/main/assets/system-core.tar.zst`. On first launch,
-System Initialization extracts it to app-private storage and validates the manifest,
-Android ARM64 PRoot, ARM64/glibc Box64 and Linux rootfs before marking it ready.
+- Android UI and native host libraries;
+- Android/Bionic PRoot and Box64;
+- the ARM64/glibc guest System Core and guest Box64;
+- the Wine 11.0 WoW64 runtime archive;
+- DXVK/VKD3D DLL payloads and the X11 keyboard/display assets.
 
-The System Core package contains:
-- Android-Bionic ARM64 PRoot, stored in the APK native-library directory so Android extracts it with executable permissions
-- Android/Bionic ARM64 Box64 host executable, also stored in the APK native-library directory
-- ARM64/glibc Linux root filesystem, including its guest Box64 executable and required loader
+Users do not install Termux, Termux:X11, Input Bridge or a separate Wine package.
 
-It deliberately excludes Wine and Proton. The build must generate this archive from
-pinned, license-audited component outputs; a placeholder archive or empty marker is
-not acceptable. If the asset is absent, the app must report System Core unavailable
-and must not claim the engine is ready.
+## First launch
 
-## Downloadable runtimes and components
+The APK stores immutable payloads as uncompressed assets where required. System Core is initialized first. Wine 11 is then copied from its APK asset, verified against pinned size/SHA-256, extracted to a staging directory and activated only after manifest and executable validation. Per-container Wine prefixes and game data remain mutable app-private data outside the APK.
 
-Wine 11 is installed through Runtime Manager as a separately versioned package.
-Proton and alternative graphics/translation components may be offered only after
-their packages, ABI requirements, checksums, licenses and compatibility constraints
-are published in the catalog. The built-in defaults are the versions physically
-shipped in the APK; the UI must distinguish installed, downloadable and unavailable
-components instead of showing fake installed states.
+## Build pipeline
 
-## Container lifecycle
+The full runtime workflow builds pinned PRoot and Box64 components, packages the glibc rootfs and graphics DLLs, downloads the previously published Wine 11 archive without recompiling Wine, checks its byte count and SHA-256, stages it under `app/src/main/assets`, and builds the APK.
 
-A container stores its own configuration and Wine prefix. Runtime assignment is
-per-container. A prefix is not considered initialized until the real Wine
-initializer succeeds. Windows launching remains disabled until the actual
-PRoot -> Box64 -> Wine process chain and physical-device smoke tests pass.
+Wine 11 remains the same previously validated payload. The build does not compile Wine 11 again.
 
-## Build integration gate
+## Practical limits
 
-The release workflow must assemble System Core from the pinned PRoot and Box64/rootfs
-artifacts, copy the resulting archive to `app/src/main/assets/system-core.tar.zst`,
-then build exactly one APK artifact. Wine 11 is published separately as a verified
-runtime asset with immutable URL, exact byte size and SHA-256. Until that release
-asset exists, the runtime catalog stays empty and Wine 11 must be shown as unavailable.
+The APK is large because it includes the Wine archive. First launch requires enough app-private storage to hold the verified archive temporarily and its extracted runtime. The extracted prefix and game files use additional storage.
+
+A single APK and a successful CI build do not guarantee that a game will render. Guest Vulkan/GLX, Mali driver behavior, audio, input, thermal behavior and game compatibility still require physical-device tests.
