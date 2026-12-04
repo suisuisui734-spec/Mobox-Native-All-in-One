@@ -1,0 +1,467 @@
+name: Build single Mobox Native APK using existing Wine 11 runtime
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, integration/runtime-container-launcher, integration/all-branches-into-main]
+    paths:
+      - '.github/workflows/build-full-runtime.yml'
+      - 'scripts/build-wine11-wow64.sh'
+      - 'scripts/build-box64.sh'
+      - 'scripts/build-box64-android.sh'
+      - 'scripts/build-proot-android.sh'
+      - 'scripts/package-box64-rootfs.sh'
+      - 'scripts/assemble-runtime-bundle.sh'
+      - 'scripts/assemble-system-core.sh'
+      - 'scripts/package-graphics-runtime.sh'
+      - 'app/src/**'
+      - 'app/build.gradle'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-full-runtime.yml'
+      - 'scripts/build-wine11-wow64.sh'
+      - 'scripts/build-box64.sh'
+      - 'scripts/build-proot-android.sh'
+      - 'scripts/package-box64-rootfs.sh'
+      - 'scripts/assemble-runtime-bundle.sh'
+      - 'scripts/assemble-system-core.sh'
+      - 'scripts/package-graphics-runtime.sh'
+      - 'app/src/**'
+      - 'app/build.gradle'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobox-native-full-runtime
+  cancel-in-progress: false
+
+jobs:
+  proot:
+    name: Build Android ARM64 PRoot
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+      - uses: actions/checkout@v4
+        with:
+          repository: termux/proot
+          ref: c0b2d098469a64a88c0a7e240b1a1dc252988cdb
+          path: upstream/proot
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          accept-android-sdk-licenses: 'true'
+          packages: 'ndk;27.2.12479018'
+      - name: Install archive tools
+        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: Build PRoot
+        run: |
+          cd project
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" \
+            PROOT_SOURCE="../upstream/proot" BUILD_JOBS=2 \
+            ./scripts/build-proot-android.sh "$ANDROID_HOME/ndk/27.2.12479018" \
+            ../dist/proot-aarch64 ../dist/mobox-proot-android-arm64.tar.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: component-proot-arm64
+          path: |
+            dist/mobox-proot-android-arm64.tar.zst
+            dist/mobox-proot-android-arm64.tar.zst.sha256
+            dist/proot-aarch64/bin/proot
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  box64:
+    name: Build Box64 ARM64 glibc rootfs
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git binutils debootstrap zstd ubuntu-keyring
+      - name: Fetch pinned Box64
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/ptitSeb/box64.git upstream/box64
+          git -C upstream/box64 fetch --depth 1 origin 76a690cf67ccdfd45900751873d972954001b12c
+          git -C upstream/box64 checkout --detach FETCH_HEAD
+          test "$(git -C upstream/box64 rev-parse HEAD)" = "76a690cf67ccdfd45900751873d972954001b12c"
+      - name: Build and package ARM64 glibc rootfs
+        run: |
+          cd project
+          BUILD_JOBS=2 ./scripts/build-box64.sh ../upstream/box64 ../dist/box64
+          sudo ./scripts/package-box64-rootfs.sh ../dist/rootfs ../dist/box64 ../dist/mobox-box64-glibc-arm64.tar.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: component-box64-glibc-arm64
+          path: dist/mobox-box64-glibc-arm64.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  box64-android:
+    name: Build Android/Bionic Box64 host executable
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+      - name: Fetch the pinned Box64 source
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/ptitSeb/box64.git upstream/box64
+          git -C upstream/box64 fetch --depth 1 origin 76a690cf67ccdfd45900751873d972954001b12c
+          git -C upstream/box64 checkout --detach FETCH_HEAD
+          test "$(git -C upstream/box64 rev-parse HEAD)" = "76a690cf67ccdfd45900751873d972954001b12c"
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          accept-android-sdk-licenses: 'true'
+          packages: 'ndk;27.2.12479018'
+      - name: Build Box64 for Android/Bionic
+        run: |
+          cd project
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" \
+            BOX64_SOURCE="../upstream/box64" \
+            BOX64_COMMIT="76a690cf67ccdfd45900751873d972954001b12c" \
+            OUTPUT_BINARY="../dist/libbox64.so" BUILD_JOBS=2 \
+            bash ./scripts/build-box64-android.sh
+          mkdir -p ../dist/box64-licenses
+          cp -R app/src/main/assets/licenses/box64-android-sysv-semaphore ../dist/box64-licenses/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: component-box64-android-arm64
+          path: |
+            dist/libbox64.so
+            dist/box64-licenses/box64-android-sysv-semaphore/*
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  wine:
+    name: Reuse existing Wine 11 runtime from v0.1.0 bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Install archive tools
+        run: sudo apt-get update && sudo apt-get install -y zstd binutils jq
+      - name: Download and verify the already-published composite runtime
+        env:
+          BUNDLE_URL: https://github.com/${{ github.repository }}/releases/download/v0.1.0/mobox-native-full-arm64-wine11.tar.zst
+          EXPECTED_SIZE: "745447674"
+          EXPECTED_SHA256: 5f368114a033800502fa39ba23f09f450faabcef93f863b6d441721307f14f1f
+        run: |
+          set -euo pipefail
+          mkdir -p dist/source dist/components/wine work
+          curl --fail --location --retry 3 --retry-all-errors "$BUNDLE_URL" -o dist/source/full-runtime.tar.zst
+          test "$(stat -c '%s' dist/source/full-runtime.tar.zst)" = "$EXPECTED_SIZE"
+          echo "$EXPECTED_SHA256  dist/source/full-runtime.tar.zst" | sha256sum --check -
+      - name: Extract Wine 11 and add component manifest for the legacy bundle
+        run: |
+          set -euo pipefail
+          mkdir -p work/full-runtime
+          tar --zstd -xf dist/source/full-runtime.tar.zst -C work/full-runtime \
+            wine-rootfs manifest.json WINE-BUILD-INFO.txt
+          ROOT="$GITHUB_WORKSPACE/work/full-runtime/wine-rootfs"
+          # The v0.1.0 composite bundle predates per-component Wine manifests.
+          # Verify the composite layout and pinned build provenance before adding one.
+          jq -e '.runtime_id == "mobox-native-full" and .runtime_version == "0.1.0" and .target_abi == "arm64-v8a" and .layout.wine_rootfs == "wine-rootfs"' \
+            work/full-runtime/manifest.json >/dev/null
+          grep -Fq 'Component: Wine 11.0 WoW64' work/full-runtime/WINE-BUILD-INFO.txt
+          grep -Fq 'wine-mirror/wine@db11d0fe6a169c457e23d007e20404643d067aa8' work/full-runtime/WINE-BUILD-INFO.txt
+          test -x "$ROOT/usr/lib/wine/wine64"
+          readelf -h "$ROOT/usr/lib/wine/wine64" | grep -Eiq 'Machine:.*(Advanced Micro Devices X86-64|x86-64)'
+          cat > "$ROOT/mobox-runtime.json" <<'JSON'
+          {
+            "schema_version": 1,
+            "runtime_id": "wine11-wow64",
+            "runtime_version": "11.0",
+            "target_abi": "arm64-v8a",
+            "guest_abi": "x86_64-linux-gnu",
+            "wine_architectures": ["i386", "x86_64"],
+            "wine_included": true,
+            "source_bundle": "Mobox Native v0.1.0"
+          }
+          JSON
+          jq -e '.schema_version == 1 and .runtime_id == "wine11-wow64" and .runtime_version == "11.0" and .target_abi == "arm64-v8a" and .guest_abi == "x86_64-linux-gnu"' \
+            "$ROOT/mobox-runtime.json" >/dev/null
+      - name: Repackage Wine 11 as a standalone installable runtime
+        run: |
+          set -euo pipefail
+          ROOT="$GITHUB_WORKSPACE/work/full-runtime/wine-rootfs"
+          OUTPUT="$GITHUB_WORKSPACE/dist/components/wine/mobox-wine11-wow64-x86_64.tar.zst"
+          mkdir -p "$(dirname "$OUTPUT")"
+          # The source archive can contain hard-linked files. Expanding every
+          # link with tar --hard-dereference duplicates multi-GB runtime data.
+          # Android rejects TAR hard-link records but accepts safe relative symlinks,
+          # so preserve one copy and redirect aliases within the Wine root.
+          python3 - "$ROOT" <<'PY'
+          import os, pathlib, stat, sys
+          root = pathlib.Path(sys.argv[1]).resolve()
+          first_by_inode = {}
+          converted = 0
+          saved_bytes = 0
+          for current, dirs, files in os.walk(root, followlinks=False):
+              for name in sorted(dirs + files):
+                  path = pathlib.Path(current) / name
+                  info = path.lstat()
+                  if not stat.S_ISREG(info.st_mode):
+                      continue
+                  key = (info.st_dev, info.st_ino)
+                  first = first_by_inode.get(key)
+                  if first is None:
+                      first_by_inode[key] = path
+                      continue
+                  path.unlink()
+                  path.symlink_to(os.path.relpath(first, path.parent))
+                  converted += 1
+                  saved_bytes += info.st_size
+
+          # Rebase absolute links as guest-root-relative links. Android extracts
+          # into app-private storage, where a literal /var link would point at
+          # Android's host filesystem instead of this Wine root.
+          absolute_links = 0
+          for current, dirs, files in os.walk(root, followlinks=False):
+              for name in sorted(dirs + files):
+                  path = pathlib.Path(current) / name
+                  if not path.is_symlink():
+                      mode = path.lstat().st_mode
+                      if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                          raise SystemExit(f"Unsupported special Wine runtime entry: {path}")
+                      continue
+                  target = os.readlink(path)
+                  if target.startswith("/"):
+                      resolved = pathlib.Path(os.path.normpath(os.fspath(root / target.lstrip("/"))))
+                  else:
+                      resolved = pathlib.Path(os.path.normpath(os.fspath(path.parent / target)))
+                  if resolved == path or (resolved != root and root not in resolved.parents):
+                      raise SystemExit(f"Wine symlink escapes runtime root or targets itself: {path} -> {target}")
+                  if target.startswith("/"):
+                      path.unlink()
+                      path.symlink_to(os.path.relpath(resolved, path.parent))
+                      absolute_links += 1
+
+          expanded_bytes = sum(
+              path.lstat().st_size
+              for path in root.rglob("*")
+              if stat.S_ISREG(path.lstat().st_mode)
+          )
+          print(f"Converted hard links to relative symlinks: {converted}")
+          print(f"Converted guest-absolute symlinks: {absolute_links}")
+          print(f"Expanded bytes avoided: {saved_bytes}")
+          print(f"Runtime regular-file expansion: {expanded_bytes} bytes")
+          if expanded_bytes > 8 * 1024**3:
+              raise SystemExit("Wine runtime exceeds Android extractor's 8 GiB expansion limit")
+          PY
+          # Do not archive "." or "./..." paths: RuntimeArchiveExtractor rejects
+          # dot path components to prevent traversal and ambiguous TAR entries.
+          (
+            cd "$ROOT"
+            find . -mindepth 1 -printf '%P\0' |
+              tar --null -T - --zstd --numeric-owner --owner=0 --group=0 -cf "$OUTPUT"
+          )
+          zstd -t "$OUTPUT"
+          tar --zstd -tf "$OUTPUT" | grep -Fx 'usr/lib/wine/wine64' >/dev/null
+          tar --zstd -tf "$OUTPUT" | grep -Fx 'mobox-runtime.json' >/dev/null
+          PACKAGE_BYTES="$(stat -c '%s' "$OUTPUT")"
+          echo "Standalone Wine 11 download size: $PACKAGE_BYTES bytes"
+          if (( PACKAGE_BYTES > 1024*1024*1024 )); then
+            echo "Wine 11 package exceeds the 1 GiB download budget; refusing to publish." >&2
+            exit 6
+          fi
+          sha256sum "$OUTPUT" | tee "$OUTPUT.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: component-wine11-wow64-x86_64
+          path: |
+            dist/components/wine/mobox-wine11-wow64-x86_64.tar.zst
+            dist/components/wine/mobox-wine11-wow64-x86_64.tar.zst.sha256
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  graphics:
+    name: Package pinned offline Wine graphics components
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+      - name: Install graphics archive tools
+        run: sudo apt-get update && sudo apt-get install -y zstd unzip
+      - name: Download, verify and package DXVK 2.7 and VKD3D-Proton 3.2
+        run: |
+          cd project
+          OUTPUT="../dist/graphics-runtime.zip" bash ./scripts/package-graphics-runtime.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: component-graphics-runtime
+          path: dist/graphics-runtime.zip
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  assemble:
+    name: Build one APK with bundled System Core and separate Wine 11 package
+    needs: [proot, box64, box64-android, wine, graphics]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+          submodules: recursive
+      - name: Install native and archive build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd binutils bison patch python3 ninja-build cmake meson
+      - uses: actions/download-artifact@v4
+        with:
+          name: component-proot-arm64
+          path: dist/components/proot
+      - uses: actions/download-artifact@v4
+        with:
+          name: component-box64-glibc-arm64
+          path: dist/components/box64
+      - uses: actions/download-artifact@v4
+        with:
+          name: component-box64-android-arm64
+          path: dist/components/box64-android
+      - uses: actions/download-artifact@v4
+        with:
+          name: component-wine11-wow64-x86_64
+          path: dist/components/wine
+      - uses: actions/download-artifact@v4
+        with:
+          name: component-graphics-runtime
+          path: dist/components/graphics
+      - name: Stage Android host executables and assemble APK-bundled System Core
+        run: |
+          set -euo pipefail
+          mkdir -p project/app/src/main/assets project/app/src/main/jniLibs/arm64-v8a
+          install -m 0755 dist/components/proot/proot-aarch64/bin/proot \
+            project/app/src/main/jniLibs/arm64-v8a/libproot.so
+          install -m 0755 dist/components/box64-android/libbox64.so \
+            project/app/src/main/jniLibs/arm64-v8a/libbox64.so
+          if [ -d dist/components/box64-android/box64-licenses/box64-android-sysv-semaphore ]; then
+            mkdir -p project/app/src/main/assets/licenses
+            cp -R dist/components/box64-android/box64-licenses/box64-android-sysv-semaphore \
+              project/app/src/main/assets/licenses/
+          fi
+          bash project/scripts/assemble-system-core.sh \
+            dist/components/proot/mobox-proot-android-arm64.tar.zst \
+            dist/components/box64/mobox-box64-glibc-arm64.tar.zst \
+            dist/system-core.tar.zst
+          install -m 0644 dist/system-core.tar.zst project/app/src/main/assets/system-core.tar.zst
+          install -m 0644 dist/components/graphics/graphics-runtime.zip \
+            project/app/src/main/assets/graphics-runtime.zip
+      - name: Align pinned X11 libraries with stable Android API 36
+        run: |
+          set -euo pipefail
+          sed -i 's/compileSdk 37/compileSdk 36/' \
+            project/third_party/magicdesk-source/hosted-runtime/build.gradle \
+            project/third_party/magicdesk-source/x11-runtime/build.gradle \
+            project/third_party/magicdesk-source/audio-runtime/build.gradle
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          accept-android-sdk-licenses: 'true'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 cmake;3.22.1 ndk;27.3.13750724'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.1'
+      - name: Test and build the single APK
+        run: |
+          cd project
+          gradle --no-daemon --console=plain --stacktrace :app:testDebugUnitTest :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobox-native-single-apk
+          path: project/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobox-wine11-runtime-separate
+          path: |
+            dist/components/wine/mobox-wine11-wow64-x86_64.tar.zst
+            dist/components/wine/mobox-wine11-wow64-x86_64.tar.zst.sha256
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobox-system-core-build-input
+          path: |
+            dist/system-core.tar.zst
+            dist/system-core.tar.zst.sha256
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  publish-wine-runtime:
+    name: Publish verified Wine 11 release and update runtime catalog
+    if: github.ref == 'refs/heads/main'
+    needs: [assemble]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobox-wine11-runtime-separate
+          path: dist/wine
+      - name: Publish immutable Wine 11 runtime and catalog metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          FILE="dist/wine/mobox-wine11-wow64-x86_64.tar.zst"
+          test -s "$FILE"
+          SIZE="$(stat -c '%s' "$FILE")"
+          SHA="$(sha256sum "$FILE" | awk '{print $1}')"
+          TAG="wine11-v11.0-${GITHUB_SHA:0:7}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$FILE" --clobber
+          else
+            gh release create "$TAG" "$FILE" \
+              --title "Mobox Native Wine 11 WoW64 runtime" \
+              --notes "Wine 11.0 WoW64 x86_64/glibc runtime for Mobox Native. Requires the APK-bundled ARM64 System Core and Box64. Built from the pinned Wine source revision; verify package SHA-256 via runtime-catalog.json." \
+              --prerelease
+          fi
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/mobox-wine11-wow64-x86_64.tar.zst"
+          jq -n --arg url "$URL" --arg sha "$SHA" --argjson size "$SIZE" '{
+            schema_version: 1,
+            runtimes: [{
+              id: "wine11-wow64",
+              version: "11.0",
+              name: "Wine 11 WoW64",
+              abi: "arm64-v8a",
+              url: $url,
+              sha256: $sha,
+              size_bytes: $size,
+              archive_format: "tar.zst"
+            }]
+          }' > runtime-catalog.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add runtime-catalog.json
+          git commit -m "Publish verified Wine 11 runtime catalog"
+          git push origin HEAD:main
