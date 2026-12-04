@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(mobox_engine LANGUAGES CXX)
+add_library(mobox_engine SHARED mobox_engine.cpp)
+target_compile_features(mobox_engine PRIVATE cxx_std_17)
+target_compile_definitions(mobox_engine PRIVATE MOBOX_TARGET_ABI="${ANDROID_ABI}")
+target_compile_options(mobox_engine PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(mobox_engine PRIVATE dl)

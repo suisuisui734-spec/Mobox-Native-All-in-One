@@ -1,17 +1,34 @@
 plugins {
-    id "com.android.application"
+    id 'com.android.application'
 }
 
 android {
-    namespace "com.suisuisui.moboxnativeallinone"
-    compileSdk 35
+    namespace 'com.suisuisui.moboxnative'
+    compileSdk 36
+    ndkVersion '27.3.13750724'
+
+    buildFeatures {
+        buildConfig true
+    }
 
     defaultConfig {
-        applicationId "com.suisuisui.moboxnativeallinone"
-        minSdk 26
+        applicationId 'com.suisuisui.moboxnative'
+        minSdk 34
         targetSdk 35
-        versionCode 1
-        versionName "0.1.0-bootstrap"
+        versionCode 6
+        versionName '0.6.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake { cppFlags '-std=c++17 -fexceptions -frtti' }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
     }
 
     compileOptions {
@@ -19,14 +36,75 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    buildTypes {
-        debug {
-            applicationIdSuffix ".debug"
-            versionNameSuffix "-debug"
-        }
-        release {
-            minifyEnabled false
-            shrinkResources false
+    testOptions { unitTests.returnDefaultValues = true }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += ['**/libproot.so', '**/libbox64.so']
         }
     }
+
+    androidResources {
+        noCompress += ['zst', 'zip']
+    }
+}
+
+
+def embeddedXkbAssets = layout.buildDirectory.dir('generated/moboxEmbeddedXkbAssets').get().asFile
+def prepareEmbeddedXkbAssets = tasks.register('prepareEmbeddedXkbAssets', Sync) {
+    from(file('third_party/magicdesk-source/app/src/main/assets/xkeyboard-config-2.48.zip'))
+    from(file('third_party/magicdesk-source/LICENSE')) {
+        into('licenses/magicdesk')
+        rename { 'GPL-3.0.txt' }
+    }
+    from(file('third_party/magicdesk-source/LICENSES/MIT-MagicDesk.txt')) {
+        into('licenses/magicdesk')
+    }
+    from(file('third_party/magicdesk-source/THIRD_PARTY_NOTICES.md')) {
+        into('licenses/magicdesk')
+    }
+    into(embeddedXkbAssets)
+}
+android.sourceSets.main.assets.srcDir(embeddedXkbAssets)
+def runtimeHostExecutables = [
+    file('src/main/jniLibs/arm64-v8a/libproot.so'),
+    file('src/main/jniLibs/arm64-v8a/libbox64.so')
+]
+def verifyRuntimeHostExecutables = tasks.register('verifyRuntimeHostExecutables') {
+    inputs.files(runtimeHostExecutables)
+    doLast {
+        runtimeHostExecutables.each { binary ->
+            if (!binary.isFile() || binary.length() == 0L) {
+                throw new GradleException(
+                    "Missing APK-packaged host executable: ${binary}. Run the runtime staging step before building."
+                )
+            }
+        }
+    }
+}
+def graphicsRuntimeAsset = file('src/main/assets/graphics-runtime.zip')
+def verifyBundledGraphicsRuntime = tasks.register('verifyBundledGraphicsRuntime') {
+    inputs.file(graphicsRuntimeAsset)
+    doLast {
+        if (!graphicsRuntimeAsset.isFile() || graphicsRuntimeAsset.length() == 0L) {
+            throw new GradleException(
+                "Missing APK-bundled DXVK/VKD3D payload: ${graphicsRuntimeAsset}. Run scripts/package-graphics-runtime.sh before building."
+            )
+        }
+    }
+}
+tasks.named('preBuild').configure {
+    dependsOn prepareEmbeddedXkbAssets, verifyRuntimeHostExecutables, verifyBundledGraphicsRuntime
+}
+
+dependencies {
+    implementation 'androidx.documentfile:documentfile:1.0.1'
+    implementation project(':x11-runtime')
+    implementation project(':audio-runtime')
+    implementation 'org.apache.commons:commons-compress:1.28.0'
+    implementation 'com.github.luben:zstd-jni:1.5.7-4@aar'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+    testImplementation 'org.apache.commons:commons-compress:1.28.0'
 }
