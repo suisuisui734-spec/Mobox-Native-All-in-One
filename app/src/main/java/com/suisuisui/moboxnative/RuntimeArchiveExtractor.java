@@ -111,7 +111,10 @@ public final class RuntimeArchiveExtractor {
             while ((entry=tar.getNextTarEntry())!=null) {
                 if (++count>MAX_ENTRIES) throw new IOException("Too many archive entries");
                 String name=validateName(entry.getName(),entry.isDirectory());
-                if (!names.add(name)) throw new IOException("Duplicate TAR archive entry: "+name);
+                // TAR streams may legitimately repeat directory headers (for example
+                // var/lock in merged/overlay Linux rootfs archives). Regular files may
+                // also be updated by a later header; extraction follows TAR order.
+                // Type conflicts and unsafe symlink replacements remain rejected below.
                 Path out=root.resolve(name).normalize();
                 if (!out.startsWith(root)) throw new IOException("TAR path escapes destination: "+name);
                 try {
@@ -134,7 +137,15 @@ public final class RuntimeArchiveExtractor {
                         continue;
                     }
                     Files.createDirectories(safe.getParent());
-                    if (Files.exists(safe,LinkOption.NOFOLLOW_LINKS)) throw new IOException("TAR entry collision");
+                    if (Files.exists(safe, LinkOption.NOFOLLOW_LINKS)) {
+                        // POSIX tar extraction semantics are last-entry-wins for a
+                        // repeated regular file. Never follow or replace a symlink,
+                        // directory, device, or other non-regular object here.
+                        if (!Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
+                            throw new IOException("TAR entry type collision");
+                        }
+                        Files.delete(safe);
+                    }
                     long size=0;
                     try (OutputStream file=Files.newOutputStream(safe,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)) {
                         int n; while ((n=tar.read(buffer))!=-1) {
@@ -249,7 +260,16 @@ public final class RuntimeArchiveExtractor {
             throw new IOException("Symbolic link escapes runtime root or points to itself");
         }
         if (Files.exists(actualLink, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("Symbolic link destination already exists");
+            if (Files.isSymbolicLink(actualLink)) {
+                Path priorTarget = actualParent.resolve(Files.readSymbolicLink(actualLink)).normalize();
+                Path priorResolved = resolveGuestPath(root, priorTarget, true);
+                if (priorResolved.equals(actualTarget)) {
+                    // Repeated identical symlink headers are harmless and can occur
+                    // when a rootfs is assembled from multiple filesystem layers.
+                    return;
+                }
+            }
+            throw new IOException("Symbolic link destination collision");
         }
 
         Path relative = actualParent.relativize(actualTarget);
