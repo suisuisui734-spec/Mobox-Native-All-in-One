@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "runtimes": [
+    {
+      "id": "wine11-wow64",
+      "version": "11.0",
+      "name": "Wine 11 WoW64",
+      "abi": "arm64-v8a",
+      "url": "https://github.com/suisuisui734-spec/Mobox-Native/releases/download/wine11-v11.0-b4aceff/mobox-wine11-wow64-x86_64.tar.zst",
+      "sha256": "ed22af40b1a393f12703bd0a26dafb8ac5d0f36124892f6daebdc0ad05931bd1",
+      "size_bytes": 693214606,
+      "archive_format": "tar.zst"
+    }
+  ]
+}
