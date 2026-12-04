@@ -83,6 +83,27 @@ def verifyRuntimeHostExecutables = tasks.register('verifyRuntimeHostExecutables'
         }
     }
 }
+def bundledWineRuntimeAsset = file('src/main/assets/wine11-wow64-x86_64.tar.zst')
+def verifyBundledWineRuntime = tasks.register('verifyBundledWineRuntime') {
+    inputs.file(bundledWineRuntimeAsset)
+    doLast {
+        if (!bundledWineRuntimeAsset.isFile() || bundledWineRuntimeAsset.length() != 693214606L) {
+            throw new GradleException("Missing or incorrect APK-bundled Wine 11 WoW64 asset: ${bundledWineRuntimeAsset}")
+        }
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        bundledWineRuntimeAsset.withInputStream { input ->
+            byte[] buffer = new byte[1024 * 1024]
+            int count
+            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count)
+        }
+        def actual = digest.digest().collect { String.format('%02x', it & 0xff) }.join()
+        def expected = 'ed22af40b1a393f12703bd0a26dafb8ac5d0f36124892f6daebdc0ad05931bd1'
+        if (actual != expected) {
+            throw new GradleException("Bundled Wine 11 SHA-256 mismatch: ${actual}")
+        }
+    }
+}
+
 def graphicsRuntimeAsset = file('src/main/assets/graphics-runtime.zip')
 def verifyBundledGraphicsRuntime = tasks.register('verifyBundledGraphicsRuntime') {
     inputs.file(graphicsRuntimeAsset)
@@ -95,7 +116,7 @@ def verifyBundledGraphicsRuntime = tasks.register('verifyBundledGraphicsRuntime'
     }
 }
 tasks.named('preBuild').configure {
-    dependsOn prepareEmbeddedXkbAssets, verifyRuntimeHostExecutables, verifyBundledGraphicsRuntime
+    dependsOn prepareEmbeddedXkbAssets, verifyRuntimeHostExecutables, verifyBundledGraphicsRuntime, verifyBundledWineRuntime
 }
 
 dependencies {
