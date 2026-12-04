@@ -1,43 +1,37 @@
-# ARM64 runtime payload contract
+# Runtime payload contract
 
-No runtime binary payload is currently included in this repository.
+The large runtime archives are generated/downloaded by the GitHub Actions workflow and staged into the APK at build time. They are not committed as multi-hundred-megabyte Git blobs.
 
-The Android APK shell is not a functioning emulator until a verified ARM64 runtime bundle is supplied. Do not replace missing binaries with empty files or placeholder executables.
+## Wine 11 WoW64
 
-## Expected source payload directory
+The build reuses the existing published archive:
 
-runtime/payload/arm64-v8a/
+- Asset path inside APK: `assets/wine11-wow64-x86_64.tar.zst`
+- Package ID: `wine11-wow64`
+- Version: `11.0`
+- ABI: `arm64-v8a`
+- Archive: `tar.zst`
+- Exact size: `693214606` bytes
+- SHA-256: `ed22af40b1a393f12703bd0a26dafb8ac5d0f36124892f6daebdc0ad05931bd1`
+- Upstream package release: https://github.com/suisuisui734-spec/Mobox-Native/releases/download/wine11-v11.0-b4aceff/mobox-wine11-wow64-x86_64.tar.zst
 
-Required files are described by manifest.json. The initial schema is:
+The APK build fails if the Wine archive is missing, has the wrong byte count, or fails SHA-256. The app verifies the same values again when importing the asset on first launch. No Wine download is required after installing the APK.
 
-    {
-      "schema_version": 1,
-      "abi": "arm64-v8a",
-      "files": {
-        "rootfs": "rootfs.tar.zst",
-        "box64": "bin/box64",
-        "wine": "wine/bin/wine"
-      }
-    }
+## System Core
 
-The archive must contain the relocatable glibc userspace needed by the selected Box64 and Wine builds. The Box64 and Wine paths must be executable ARM64-compatible files with all required shared libraries resolvable within the runtime.
+The workflow builds Android/Bionic PRoot and Box64 host executables, then creates an ARM64/glibc guest rootfs with Box64. The resulting `system-core.tar.zst` is bundled as an APK asset. The app stages and validates it before activating the guest root.
 
-## Before adding a payload
+## Graphics runtime
 
-For every component, record:
+The workflow downloads pinned DXVK 2.7 and VKD3D-Proton 3.2 archives, validates their upstream hashes, and packages the DLLs and license notices into `graphics-runtime.zip`. WineD3D comes from Wine 11.
 
-- upstream project and exact release/commit;
-- download/build source and SHA-256;
-- license and redistribution obligations;
-- target ABI and minimum Android/API assumptions;
-- build flags and patches;
-- loader and shared-library dependencies;
-- device-level startup/test results.
+Bundled DLL availability is not proof of a working guest Vulkan/OpenGL path. The Mali driver, guest Vulkan bridge, GLX path and actual game rendering need physical-device tests.
 
-Graphics components must be a separately validated set for the target GPU/API. A generic DXVK archive is not a graphics driver, and Turnip must not be treated as a Mali driver.
+## Safety of installation
 
-## Installation policy
-
-The app must stage extraction in a temporary directory, validate the manifest and required files, verify checksums, then activate the runtime atomically. Interrupted or failed installs must leave the previous working runtime untouched.
-
-Do not commit large runtime bundles or proprietary/vendor GPU libraries without checking their redistribution terms. A small source manifest is not evidence that the actual payload is complete.
+- Exact byte count and SHA-256 are checked before extraction.
+- Archives are staged before activation.
+- Archive extraction rejects absolute/traversal paths, duplicate files, hard links and special device entries.
+- Guest-root symlinks are validated and rebased safely.
+- The previous valid runtime is never replaced by a partially extracted root.
+- App-private storage is used for extracted runtime files and mutable Wine prefixes.
