@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
     private final int[][] createResolutionValues = {{960,540},{1280,720},{1600,900},{1920,1080}};
     private final String[] createResolutionLabels = {"960 × 540", "1280 × 720", "1600 × 900", "1920 × 1080"};
     private volatile boolean runtimeSmokePassed = false;
+    private volatile boolean bundledWineInstallationRunning = false;
     private String engineDiagnosticDetails = "Run the runtime test to see technical details.";
     // A game display backend must exist before GUI launches can be enabled.
     // Source integration is present; physical-device rendering remains unvalidated.
@@ -356,10 +357,10 @@ public final class MainActivity extends Activity {
         system.addView(repairSystem, repairParams);
         addCard(containerArea, system, 12);
 
-        LinearLayout runtime = settingsGroup("Runtime", "Wine 11 WoW64 is downloaded separately.");
+        LinearLayout runtime = settingsGroup("Runtime", "Wine 11 WoW64 is bundled in this APK and installed locally on first launch.");
         runtimeStatusText = muted("Checking runtime installation…", 12);
         runtime.addView(runtimeStatusText);
-        Button runtimeButton = button("OPEN RUNTIME MANAGER", this::openRuntimeManager);
+        Button runtimeButton = button("CHECK / REPAIR BUNDLED WINE 11", this::openRuntimeManager);
         LinearLayout.LayoutParams runtimeButtonParams = new LinearLayout.LayoutParams(-1, -2);
         runtimeButtonParams.topMargin = dp(10);
         runtime.addView(runtimeButton, runtimeButtonParams);
@@ -599,6 +600,7 @@ public final class MainActivity extends Activity {
                 if (isFinishing()) return;
                 if (report.ready) {
                     Toast.makeText(this, "System Core is ready", Toast.LENGTH_LONG).show();
+                    initializeBundledWineOnFirstLaunch();
                 } else {
                     new AlertDialog.Builder(this)
                             .setTitle("System Core initialization failed")
@@ -1635,40 +1637,100 @@ public final class MainActivity extends Activity {
             .show();
     }
 
+
     private void openRuntimeManager() {
-        AlertDialog loading = new AlertDialog.Builder(this).setTitle("Runtime Manager")
-            .setMessage("Loading online catalog…").setNegativeButton("Close", null).create();
-        loading.show();
+        if (bundledWineInstallationRunning) {
+            new AlertDialog.Builder(this).setTitle("Wine 11 installation")
+                .setMessage("The bundled Wine 11 runtime is already being verified and installed.")
+                .setPositiveButton("OK", null).show();
+            return;
+        }
+        try {
+            RuntimeCatalog.PackageEntry entry = RuntimeRepository.bundledWine11();
+            if (RuntimeInstaller.isInstalled(this, entry)) {
+                new AlertDialog.Builder(this).setTitle("Wine 11 ready")
+                    .setMessage("The Wine 11 WoW64 runtime included in this APK is installed and passed its file and executable checks.")
+                    .setPositiveButton("OK", null).show();
+                refreshRuntimeStatus();
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle("Install bundled Wine 11")
+                .setMessage("Wine 11 WoW64 is already inside this APK. The app will verify its SHA-256 and install it into private storage. No runtime download or Termux setup is required. The extracted runtime needs additional free storage.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Install locally", (dialog, which) -> startBundledWineInstallation(entry))
+                .show();
+        } catch (Exception error) {
+            new AlertDialog.Builder(this).setTitle("Bundled Wine 11 unavailable")
+                .setMessage(error.getMessage() == null ? "Cannot read the embedded Wine 11 package metadata." : error.getMessage())
+                .setPositiveButton("OK", null).show();
+        }
+    }
+
+    private void initializeBundledWineOnFirstLaunch() {
+        try {
+            RuntimeCatalog.PackageEntry entry = RuntimeRepository.bundledWine11();
+            if (!RuntimeInstaller.isInstalled(this, entry)) startBundledWineInstallation(entry);
+        } catch (Exception error) {
+            new AlertDialog.Builder(this).setTitle("Bundled Wine 11 unavailable")
+                .setMessage(error.getMessage() == null ? "Cannot read the embedded Wine 11 package metadata." : error.getMessage())
+                .setPositiveButton("OK", null).show();
+        }
+    }
+
+    private void startBundledWineInstallation(RuntimeCatalog.PackageEntry entry) {
+        synchronized (this) {
+            if (bundledWineInstallationRunning) return;
+            bundledWineInstallationRunning = true;
+        }
+
+        ProgressDialog progress = new ProgressDialog(this);
+        progress.setTitle("Installing bundled Wine 11");
+        progress.setMessage("Verifying the Wine 11 package embedded in the APK...");
+        progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        progress.setMax(1000);
+        progress.setProgress(0);
+        progress.setIndeterminate(true);
+        progress.setCancelable(false);
+        progress.setCanceledOnTouchOutside(false);
+        progress.show();
+
         worker.execute(() -> {
-            try {
-                List<RuntimeCatalog.PackageEntry> entries = RuntimeRepository.fetch();
+            try (InputStream bundled = getAssets().open(RuntimeRepository.WINE11_ASSET)) {
+                File installedRoot = RuntimeInstaller.installBundled(this, entry, bundled,
+                    (stage, current, total) -> runOnUiThread(() -> {
+                        if (isFinishing() || !progress.isShowing()) return;
+                        progress.setMessage(stage);
+                        if (total > 0) {
+                            progress.setIndeterminate(false);
+                            int percent = (int) Math.min(100, Math.max(0, (current * 100L) / total));
+                            progress.setProgress(percent * 10);
+                            progress.setMessage(stage + " | " + formatMegabytes(current)
+                                + " / " + formatMegabytes(total) + " MB | " + percent + "%");
+                        } else {
+                            progress.setIndeterminate(true);
+                        }
+                    }));
                 runOnUiThread(() -> {
+                    if (progress.isShowing()) progress.dismiss();
                     if (isFinishing()) return;
-                    loading.dismiss();
-                    if (entries.isEmpty()) {
-                        new AlertDialog.Builder(this).setTitle("Runtime Manager")
-                            .setMessage("Catalog connected, but no verified runtime packages are published yet.")
-                            .setPositiveButton("OK", null).show();
-                        return;
-                    }
-                    String[] names = new String[entries.size()];
-                    for (int i = 0; i < entries.size(); i++) {
-                        RuntimeCatalog.PackageEntry e = entries.get(i);
-                        names[i] = e.displayName + " • " + e.version + " • "
-                            + (e.sizeBytes / (1024 * 1024)) + " MB"
-                            + (RuntimeInstaller.isInstalled(this, e) ? " ✓ Installed" : "");
-                    }
-                    new AlertDialog.Builder(this).setTitle("Available ARM64 runtimes")
-                        .setItems(names, (dialog, which) -> install(entries.get(which)))
-                        .setNegativeButton("Close", null).show();
+                    new AlertDialog.Builder(this).setTitle("Wine 11 installed")
+                        .setMessage("The Wine 11 WoW64 package embedded in this APK passed SHA-256, manifest, wine64 and wineboot checks. Installed location: "
+                            + installedRoot.getAbsolutePath())
+                        .setPositiveButton("OK", null).show();
+                    refreshRuntimeStatus();
+                    refreshEngineStatus();
+                    if (currentPage == 3) renderSettingsPage();
                 });
-            } catch (Exception ex) {
+            } catch (Exception error) {
                 runOnUiThread(() -> {
-                    if (!isFinishing()) {
-                        loading.dismiss();
-                        Toast.makeText(this, "Catalog error: " + ex.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    if (progress.isShowing()) progress.dismiss();
+                    if (!isFinishing()) new AlertDialog.Builder(this).setTitle("Bundled Wine 11 installation failed")
+                        .setMessage(error.getMessage() == null ? "Unknown installation error" : error.getMessage())
+                        .setPositiveButton("OK", null).show();
+                    refreshRuntimeStatus();
                 });
+            } finally {
+                bundledWineInstallationRunning = false;
             }
         });
     }
