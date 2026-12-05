@@ -223,4 +223,66 @@ public class RuntimeArchiveExtractorTest {
                 Files.readAllBytes(new File(root, "var/lock/status").toPath()), "UTF-8"));
     }
 
+    private File tarWithSelfHardLinkAfterSymlink(File dir, String name) throws Exception {
+        File f = new File(dir, name);
+        try (TarArchiveOutputStream out = new TarArchiveOutputStream(new FileOutputStream(f))) {
+            TarArchiveEntry lockDir = new TarArchiveEntry("run/lock/");
+            lockDir.setMode(0755);
+            out.putArchiveEntry(lockDir);
+            out.closeArchiveEntry();
+
+            TarArchiveEntry symlink = new TarArchiveEntry(
+                    "var/lock", org.apache.commons.compress.archivers.tar.TarConstants.LF_SYMLINK);
+            symlink.setLinkName("../run/lock");
+            out.putArchiveEntry(symlink);
+            out.closeArchiveEntry();
+
+            TarArchiveEntry selfHardLink = new TarArchiveEntry(
+                    "var/lock", org.apache.commons.compress.archivers.tar.TarConstants.LF_LINK);
+            selfHardLink.setLinkName("var/lock");
+            out.putArchiveEntry(selfHardLink);
+            out.closeArchiveEntry();
+            out.finish();
+        }
+        return f;
+    }
+
+    private File tarWithSelfHardLinkWithoutPriorEntry(File dir, String name) throws Exception {
+        File f = new File(dir, name);
+        try (TarArchiveOutputStream out = new TarArchiveOutputStream(new FileOutputStream(f))) {
+            TarArchiveEntry selfHardLink = new TarArchiveEntry(
+                    "var/lock", org.apache.commons.compress.archivers.tar.TarConstants.LF_LINK);
+            selfHardLink.setLinkName("var/lock");
+            out.putArchiveEntry(selfHardLink);
+            out.closeArchiveEntry();
+            out.finish();
+        }
+        return f;
+    }
+
+    @Test public void ignoresOnlyRedundantSelfHardLinkAfterSafeSymlink() throws Exception {
+        File temp = Files.createTempDirectory("mobox-tar-self-hardlink").toFile();
+        File root = RuntimeArchiveExtractor.extractTar(
+                tarWithSelfHardLinkAfterSymlink(temp, "self-hardlink.tar"), new File(temp, "root"));
+
+        Path lock = new File(root, "var/lock").toPath();
+        assertTrue(Files.isSymbolicLink(lock));
+        assertEquals("../run/lock", Files.readSymbolicLink(lock).toString());
+        assertTrue(new File(root, "var/lock").isDirectory());
+    }
+
+    @Test public void rejectsSelfHardLinkWithoutExistingSafeEntry() throws Exception {
+        File temp = Files.createTempDirectory("mobox-tar-self-hardlink-bad").toFile();
+        File target = new File(temp, "root");
+        try {
+            RuntimeArchiveExtractor.extractTar(
+                    tarWithSelfHardLinkWithoutPriorEntry(temp, "self-hardlink-bad.tar"), target);
+            fail("A self-hard-link must not create a path from nothing");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("Unsupported TAR hard-link entry"));
+            assertFalse(target.exists());
+            assertFalse(new File(temp, "root.staging").exists());
+        }
+    }
+
 }
