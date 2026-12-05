@@ -368,13 +368,23 @@ public final class MainActivity extends Activity {
 
         LinearLayout components = settingsGroup("Installed components", "System Core and optional runtime components");
         boolean coreReady = coreReport.ready;
-        boolean hostProot = ElfBinaryInspector.isAarch64Executable(SystemCoreManager.hostProot(this));
-        boolean hostBox64 = ElfBinaryInspector.isAarch64Executable(SystemCoreManager.hostBox64(this));
+        File androidProotFile = SystemCoreManager.hostProot(this);
+        boolean androidProot = androidProotFile.isFile() && androidProotFile.canExecute()
+                && ElfBinaryInspector.isAarch64Executable(androidProotFile);
+        File guestBox64File = SystemCoreManager.guestBox64(this);
+        boolean guestBox64 = guestBox64File.isFile() && guestBox64File.canRead()
+                && guestBox64File.canExecute()
+                && ElfBinaryInspector.isAarch64Executable(guestBox64File);
+        File glibcLoaderFile = SystemCoreManager.guestGlibcLoader(this);
+        boolean glibcLoader = glibcLoaderFile.isFile() && glibcLoaderFile.canRead()
+                && glibcLoaderFile.canExecute()
+                && ElfBinaryInspector.isAarch64Executable(glibcLoaderFile);
         File wineRoot = WineRuntimeManager.find(this);
         boolean wineInstalled = wineRoot != null;
         addComponentStatus(components, "System Core", coreReady);
-        addComponentStatus(components, "PRoot ARM64", coreReady && hostProot);
-        addComponentStatus(components, "Box64 Android/Bionic", coreReady && hostBox64);
+        addComponentStatus(components, "PRoot Android ARM64", coreReady && androidProot);
+        addComponentStatus(components, "Box64 ARM64/glibc guest", coreReady && guestBox64);
+        addComponentStatus(components, "glibc ARM64 loader", coreReady && glibcLoader);
         addComponentStatus(components, "Wine 11 WoW64", wineInstalled);
         addComponentStatus(components, "Embedded X11 display", true);
         addComponentStatus(components, "PipeWire / AAudio host", true);
