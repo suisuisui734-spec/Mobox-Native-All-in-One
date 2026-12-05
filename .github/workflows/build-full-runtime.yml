@@ -166,6 +166,9 @@ jobs:
           test "$(stat -c '%s' "$OUTPUT")" = "$EXPECTED_SIZE"
           echo "$EXPECTED_SHA256  $OUTPUT" | sha256sum --check -
           zstd -t "$OUTPUT"
+          echo "=== Wine archive type metadata for var/lock and run/lock ==="
+          tar --zstd -tvf "$OUTPUT" | grep -E '(^|[[:space:]])\.?/?(var/lock|run/lock)([/[:space:]]|$| ->)' || true
+          echo "=== End Wine archive metadata ==="
           tar --zstd -tf "$OUTPUT" | grep -Fx 'usr/lib/wine/wine64' >/dev/null
           tar --zstd -tf "$OUTPUT" | grep -Fx 'mobox-runtime.json' >/dev/null
           sha256sum "$OUTPUT" | tee "$OUTPUT.sha256"
