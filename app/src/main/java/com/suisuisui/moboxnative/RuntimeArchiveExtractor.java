@@ -122,9 +122,23 @@ public final class RuntimeArchiveExtractor {
                         createSafeGuestSymlink(root,out,entry.getLinkName(),name);
                         continue;
                     }
-                    if (entry.isLink() || entry.isCharacterDevice() || entry.isBlockDevice() || entry.isFIFO()
+                    if (entry.isLink()) {
+                        // The pinned Wine archive has a duplicate GNU tar header:
+                        // var/lock first appears as a valid symlink, then as a
+                        // self-referential hard-link header (var/lock -> var/lock).
+                        // It adds no filesystem content, so ignore it only when the
+                        // exact same path already exists and its symlink remains safe.
+                        // Do not generalize this into arbitrary hard-link extraction.
+                        if (isRedundantSelfHardLink(root, out, name, entry.getLinkName())) {
+                            continue;
+                        }
+                        throw new IOException("Unsupported TAR hard-link entry: "
+                                + name + " -> " + entry.getLinkName());
+                    }
+                    if (entry.isCharacterDevice() || entry.isBlockDevice() || entry.isFIFO()
                             || (!entry.isDirectory() && !entry.isFile()))
-                        throw new IOException("Unsupported TAR entry type");
+                        throw new IOException("Unsupported TAR entry type at " + name
+                                + " (typeflag=" + (char) entry.getLinkFlag() + ")");
                     Path safe = resolveGuestPath(root, out, false);
                     if (!safe.startsWith(root)) throw new IOException("TAR path resolves outside runtime root");
                     if (entry.isDirectory()) {
@@ -159,6 +173,46 @@ public final class RuntimeArchiveExtractor {
             }
         }
         if (count==0) throw new IOException("TAR archive is empty or invalid");
+    }
+
+    /**
+     * Accept the known self-referential hard-link header only as a no-op when
+     * the same path was already extracted. If the prior entry is a symlink,
+     * validate its resolved target remains inside the guest root. This is not
+     * general hard-link extraction.
+     */
+    private static boolean isRedundantSelfHardLink(Path root, Path entryPath,
+                                                    String entryName, String linkName)
+            throws IOException {
+        if (linkName == null || linkName.isEmpty()) return false;
+        String targetName = linkName;
+        while (targetName.startsWith("./")) targetName = targetName.substring(2);
+        while (targetName.startsWith("/")) targetName = targetName.substring(1);
+        try {
+            targetName = validateName(targetName, false);
+        } catch (IOException invalid) {
+            return false;
+        }
+        if (!entryName.equals(targetName)) return false;
+
+        Path existing = resolveGuestPath(root, entryPath, false);
+        if (Files.isSymbolicLink(existing)) {
+            Path linkTarget = Files.readSymbolicLink(existing);
+            Path guestTarget;
+            if (linkTarget.isAbsolute()) {
+                String raw = linkTarget.toString();
+                while (raw.startsWith("/")) raw = raw.substring(1);
+                guestTarget = root.resolve(raw).normalize();
+            } else {
+                guestTarget = existing.getParent().resolve(linkTarget).normalize();
+            }
+            Path resolvedTarget = resolveGuestPath(root, guestTarget, true);
+            if (!resolvedTarget.startsWith(root)) {
+                throw new IOException("Existing symlink for repeated self-hard-link escapes guest root");
+            }
+            return true;
+        }
+        return Files.isRegularFile(existing, LinkOption.NOFOLLOW_LINKS);
     }
 
     /**
