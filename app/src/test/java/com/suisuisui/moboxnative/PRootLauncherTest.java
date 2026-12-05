@@ -82,9 +82,15 @@ public class PRootLauncherTest {
         List<String> args=PRootLauncher.buildCommand(binary,root,"/",
                 Collections.singletonList("/usr/local/bin/box64"));
 
-        assertFalse(args.contains("/system"));
-        assertFalse(args.contains("/apex"));
-        assertFalse(args.contains("/vendor"));
+        for (int i = 0; i < args.size() - 1; i++) {
+            if ("-b".equals(args.get(i))) {
+                String mount = args.get(i + 1);
+                assertFalse(mount.equals("/system") || mount.endsWith(":/system"));
+                assertFalse(mount.equals("/apex") || mount.endsWith(":/apex"));
+                assertFalse(mount.equals("/vendor") || mount.endsWith(":/vendor"));
+                assertFalse(mount.endsWith(":/usr/local/bin/box64"));
+            }
+        }
         assertEquals("/usr/local/bin/box64", args.get(args.size()-1));
     }
 

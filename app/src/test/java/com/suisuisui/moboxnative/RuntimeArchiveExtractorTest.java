@@ -68,10 +68,12 @@ public class RuntimeArchiveExtractorTest {
         assertEquals("hello",new String(Files.readAllBytes(runner.toPath()),"UTF-8"));
         assertTrue(runner.canExecute());
     }
-    @Test public void extractsTarDirectoryEntries() throws Exception {
+    @Test public void extractsTarDirectoryEntriesAndExecutePermission() throws Exception {
         File temp=Files.createTempDirectory("mobox-tar-dir").toFile();
         RuntimeArchiveExtractor.extractTar(tarWithDirectory(temp,"dirs.tar"),new File(temp,"root"));
-        assertTrue(new File(temp,"root/bin").isDirectory());
+        File directory = new File(temp,"root/bin");
+        assertTrue(directory.isDirectory());
+        assertTrue("TAR directory execute/search bit must be restored", Files.isExecutable(directory.toPath()));
         assertEquals("hello",new String(Files.readAllBytes(new File(temp,"root/bin/app").toPath()),"UTF-8"));
     }
     @Test public void rejectsTarTraversal() throws Exception {
