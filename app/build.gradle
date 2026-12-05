@@ -84,6 +84,11 @@ def verifyRuntimeHostExecutables = tasks.register('verifyRuntimeHostExecutables'
     }
 }
 def bundledWineRuntimeAsset = file('src/main/assets/wine11-wow64-x86_64.tar.zst')
+// Pass the staged payload path to JVM tests so CI exercises the real archive
+// through the same Java TAR extractor used by the Android installer.
+tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+    systemProperty 'mobox.bundledWineAsset', bundledWineRuntimeAsset.absolutePath
+}
 def verifyBundledWineRuntime = tasks.register('verifyBundledWineRuntime') {
     inputs.file(bundledWineRuntimeAsset)
     doLast {
