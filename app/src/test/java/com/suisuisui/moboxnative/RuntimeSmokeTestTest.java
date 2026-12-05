@@ -13,7 +13,7 @@ public class RuntimeSmokeTestTest {
         assertTrue(command.get(2).contains("/wine-rootfs/usr/lib/wine/wine64"));
     }
 
-    @Test public void box64SmokeUsesNativeGuestBinary() {
+    @Test public void box64SmokeUsesGlibcGuestBinary() {
         List<String> command = RuntimeSmokeTest.box64SmokeCommand();
         assertEquals("/usr/local/bin/box64", command.get(0));
         assertEquals("--version", command.get(1));

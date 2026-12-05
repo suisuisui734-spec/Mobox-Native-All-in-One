@@ -3,8 +3,8 @@
 ## Runtime stack
 
 1. **Android application host** — app lifecycle, storage, UI, container settings, log collection, process supervision and launcher.
-2. **Android/Bionic native layer** — ARM64 PRoot and Android/Bionic Box64 host binaries shipped as APK native libraries.
-3. **Linux guest userspace** — app-private ARM64/glibc root filesystem with the guest Box64 binary and its dependencies.
+2. **Android/Bionic native layer** — ARM64 PRoot shipped as an APK native executable.
+3. **Linux guest userspace** — app-private ARM64/glibc root filesystem; its own executable Box64 and glibc loader run together inside the guest.
 4. **Windows compatibility** — Wine 11.0 WoW64 x86_64 runtime, extracted from the APK asset into app-private storage; each container owns an isolated Wine prefix.
 5. **Display/input/audio** — embedded X11 integration sourced from the pinned MagicDesk submodule, Android SurfaceView host, touch/keyboard/gamepad mapping and PipeWire/AAudio host path.
 6. **Graphics** — WineD3D from Wine, plus the packaged DXVK 2.7 and VKD3D-Proton 3.2 DLL assets. Renderer selection must be gated by the measured host and guest capabilities.
@@ -15,10 +15,12 @@
 - After the System Core is ready, the app opens the embedded `wine11-wow64-x86_64.tar.zst` asset.
 - The archive is copied to a staging file in app-private storage while calculating SHA-256 and enforcing the exact expected byte count.
 - Only an exact match is promoted to the verified archive name.
-- TAR.ZST extraction is staged separately; the extractor rejects traversal, duplicate entries, hard links and special device/FIFO entries, and only permits guest symlinks contained inside the guest root.
+- TAR.ZST extraction is staged separately; the extractor rejects traversal, unsafe symlink targets, unsupported hard links and special device/FIFO entries. Repeated directory headers and repeated regular-file headers are handled using archive order.
 - Wine's manifest and required executables are checked before the installed marker is committed.
 - Failed extraction removes the partial root but preserves a verified package copy for retry. A successful install removes the temporary package copy.
 - Later launches reuse the marked runtime after revalidating its structure.
+
+Box64 is executed from the Linux/glibc guest rootfs. The launcher does not bind an Android/Bionic Box64 over `/usr/local/bin/box64`; the guest loader and libraries stay paired with that executable.
 
 The runtime is stored in app-private storage. The APK embeds the base payload; it does not store game files or individual container prefixes inside the APK.
 

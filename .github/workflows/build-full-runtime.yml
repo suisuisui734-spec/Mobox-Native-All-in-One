@@ -8,7 +8,6 @@ on:
       - '.github/workflows/build-full-runtime.yml'
       - 'scripts/build-wine11-wow64.sh'
       - 'scripts/build-box64.sh'
-      - 'scripts/build-box64-android.sh'
       - 'scripts/build-proot-android.sh'
       - 'scripts/package-box64-rootfs.sh'
       - 'scripts/assemble-runtime-bundle.sh'
@@ -107,45 +106,6 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-  box64-android:
-    name: Build Android/Bionic Box64 host executable
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: project
-      - name: Fetch the pinned Box64 source
-        run: |
-          git clone --filter=blob:none --no-checkout https://github.com/ptitSeb/box64.git upstream/box64
-          git -C upstream/box64 fetch --depth 1 origin 76a690cf67ccdfd45900751873d972954001b12c
-          git -C upstream/box64 checkout --detach FETCH_HEAD
-          test "$(git -C upstream/box64 rev-parse HEAD)" = "76a690cf67ccdfd45900751873d972954001b12c"
-      - uses: android-actions/setup-android@v4
-        with:
-          cmdline-tools-version: 15859902
-          accept-android-sdk-licenses: 'true'
-          packages: 'ndk;27.2.12479018'
-      - name: Build Box64 for Android/Bionic
-        run: |
-          cd project
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" \
-            BOX64_SOURCE="../upstream/box64" \
-            BOX64_COMMIT="76a690cf67ccdfd45900751873d972954001b12c" \
-            OUTPUT_BINARY="../dist/libbox64.so" BUILD_JOBS=2 \
-            bash ./scripts/build-box64-android.sh
-          mkdir -p ../dist/box64-licenses
-          cp -R app/src/main/assets/licenses/box64-android-sysv-semaphore ../dist/box64-licenses/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: component-box64-android-arm64
-          path: |
-            dist/libbox64.so
-            dist/box64-licenses/box64-android-sysv-semaphore/*
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
-
   wine:
     name: Verify and reuse existing Wine 11 WoW64 runtime (no rebuild)
     runs-on: ubuntu-latest
@@ -208,7 +168,7 @@ jobs:
 
   assemble:
     name: Build one APK with bundled System Core and separate Wine 11 package
-    needs: [proot, box64, box64-android, wine, graphics]
+    needs: [proot, box64, wine, graphics]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -230,29 +190,18 @@ jobs:
           path: dist/components/box64
       - uses: actions/download-artifact@v4
         with:
-          name: component-box64-android-arm64
-          path: dist/components/box64-android
-      - uses: actions/download-artifact@v4
-        with:
           name: component-wine11-wow64-x86_64
           path: dist/components/wine
       - uses: actions/download-artifact@v4
         with:
           name: component-graphics-runtime
           path: dist/components/graphics
-      - name: Stage Android host executables and assemble APK-bundled System Core
+      - name: Stage Android PRoot and assemble APK-bundled glibc System Core
         run: |
           set -euo pipefail
           mkdir -p project/app/src/main/assets project/app/src/main/jniLibs/arm64-v8a
           install -m 0755 dist/components/proot/proot-aarch64/bin/proot \
             project/app/src/main/jniLibs/arm64-v8a/libproot.so
-          install -m 0755 dist/components/box64-android/libbox64.so \
-            project/app/src/main/jniLibs/arm64-v8a/libbox64.so
-          if [ -d dist/components/box64-android/box64-licenses/box64-android-sysv-semaphore ]; then
-            mkdir -p project/app/src/main/assets/licenses
-            cp -R dist/components/box64-android/box64-licenses/box64-android-sysv-semaphore \
-              project/app/src/main/assets/licenses/
-          fi
           bash project/scripts/assemble-system-core.sh \
             dist/components/proot/mobox-proot-android-arm64.tar.zst \
             dist/components/box64/mobox-box64-glibc-arm64.tar.zst \

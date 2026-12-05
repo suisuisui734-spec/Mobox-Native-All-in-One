@@ -163,10 +163,7 @@ public final class WineProcessSupervisor {
             throw new IllegalStateException("Cannot create container HOME directory");
 
         List<PRootLauncher.BindMount> binds=new ArrayList<>(Arrays.asList(
-                new PRootLauncher.BindMount(new File("/system"),"/system"),
-                new PRootLauncher.BindMount(new File("/apex"),"/apex"),
                 new PRootLauncher.BindMount(bundle.wineRoot(),"/wine-rootfs"),
-                new PRootLauncher.BindMount(bundle.box64(),"/usr/local/bin/box64"),
                 new PRootLauncher.BindMount(containerRoot,"/container")));
         if (audio != null) {
             if (audio.directory == null || !audio.directory.isDirectory()

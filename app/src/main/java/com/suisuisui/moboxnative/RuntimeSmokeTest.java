@@ -60,7 +60,8 @@ public final class RuntimeSmokeTest {
 
     static List<String> prootSmokeCommand() {
         return Arrays.asList("/bin/sh", "-c",
-                "test -x /bin/sh && test -x /usr/local/bin/box64 "
+                "test -x /bin/sh && test -x /lib/ld-linux-aarch64.so.1 "
+                        + "&& test -x /usr/local/bin/box64 "
                         + "&& test -x /wine-rootfs/usr/lib/wine/wine64 "
                         + "&& printf 'Mobox Native PRoot smoke test OK\\n'");
     }
@@ -110,11 +111,8 @@ public final class RuntimeSmokeTest {
             return new Report(failed, failed, failed);
         }
 
-        List<PRootLauncher.BindMount> binds = Arrays.asList(
-                new PRootLauncher.BindMount(new File("/system"), "/system"),
-                new PRootLauncher.BindMount(new File("/apex"), "/apex"),
-                new PRootLauncher.BindMount(bundle.wineRoot(), "/wine-rootfs"),
-                new PRootLauncher.BindMount(bundle.box64(), "/usr/local/bin/box64"));
+        List<PRootLauncher.BindMount> binds = Collections.singletonList(
+                new PRootLauncher.BindMount(bundle.wineRoot(), "/wine-rootfs"));
 
         File prootTempDirectory = context.getDir("proot-tmp", Context.MODE_PRIVATE);
         Stage proot = runStage(bundle, binds, "proot-smoke",

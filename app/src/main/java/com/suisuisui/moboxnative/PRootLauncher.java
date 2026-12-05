@@ -83,18 +83,8 @@ public final class PRootLauncher {
         args.add("/dev");
         args.add("-b");
         args.add("/proc");
-        // Android/Bionic programs launched from inside the glibc guest still use
-        // the host Android linker and its system libraries. Expose only existing
-        // host OS mounts; Linux CI/desktop environments simply skip them.
-        for (String hostPath : new String[] {
-                "/system", "/apex", "/vendor", "/odm", "/product", "/system_ext", "/linkerconfig"
-        }) {
-            File hostMount = new File(hostPath);
-            if (hostMount.isDirectory()) {
-                args.add("-b");
-                args.add(hostMount.getAbsolutePath() + ":" + hostPath);
-            }
-        }
+        // Do not overlay Android host paths into the Linux guest namespace.
+        // Guest Box64 must resolve its loader and libraries from guestRoot.
         for(BindMount bind:binds) {
             if(bind==null || !bind.source.exists())
                 throw new IOException("Bind source is missing");

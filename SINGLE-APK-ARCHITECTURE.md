@@ -5,8 +5,8 @@
 The distributable application is one APK containing:
 
 - Android UI and native host libraries;
-- Android/Bionic PRoot and Box64;
-- the ARM64/glibc guest System Core and guest Box64;
+- Android/Bionic PRoot;
+- the ARM64/glibc guest System Core containing its matching guest Box64 and loader;
 - the Wine 11.0 WoW64 runtime archive;
 - DXVK/VKD3D DLL payloads and the X11 keyboard/display assets.
 

@@ -29,7 +29,7 @@ On failure the partial extracted root is removed and no ready marker is committe
 
 ## System Core
 
-The app also bundles its Android/Bionic PRoot and Box64 host executables, the ARM64/glibc guest rootfs and guest Box64 in `system-core.tar.zst`. The runtime manager does not download this base system.
+The app bundles Android/Bionic PRoot as its host executable. The `system-core.tar.zst` asset contains the ARM64/glibc guest rootfs and the matching guest Box64 executable, loader and libraries. The runtime manager does not download this base system.
 
 ## Graphics
 

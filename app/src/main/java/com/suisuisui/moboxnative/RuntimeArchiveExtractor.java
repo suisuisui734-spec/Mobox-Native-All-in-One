@@ -148,6 +148,12 @@ public final class RuntimeArchiveExtractor {
                             throw new IOException("TAR directory collides with an existing non-directory entry");
                         }
                         Files.createDirectories(safe);
+                        if ((entry.getMode() & 0111) != 0) {
+                            safe.toFile().setExecutable(true, false);
+                            if (!Files.isExecutable(safe)) {
+                                throw new IOException("Cannot restore execute/search permission on guest directory");
+                            }
+                        }
                         continue;
                     }
                     Files.createDirectories(safe.getParent());
@@ -166,7 +172,12 @@ public final class RuntimeArchiveExtractor {
                             size+=n; total+=n; checkSize(size,total); file.write(buffer,0,n);
                         }
                     }
-                    if ((entry.getMode()&0111)!=0) safe.toFile().setExecutable(true,false);
+                    if ((entry.getMode() & 0111) != 0) {
+                        safe.toFile().setExecutable(true, false);
+                        if (!Files.isExecutable(safe)) {
+                            throw new IOException("Cannot restore executable permission on guest file");
+                        }
+                    }
                 } catch (IOException error) {
                     throw new IOException("TAR extraction failed at "+out+": "+error.getMessage(),error);
                 }

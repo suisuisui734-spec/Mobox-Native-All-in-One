@@ -8,8 +8,8 @@ This is not a byte-for-byte port of upstream Mobox. The app owns its Android pro
 
 The configured CI build embeds these components in one APK:
 
-- **Android host:** Android app, ARM64 native libraries, PRoot and Android/Bionic Box64.
-- **System Core:** ARM64/glibc guest root filesystem and guest Box64.
+- **Android host:** Android app, ARM64 native PRoot executable and UI/runtime integration.
+- **System Core:** ARM64/glibc guest root filesystem containing the matching guest Box64 executable, AArch64 glibc loader and dependencies.
 - **Windows runtime:** the already-published Wine 11.0 WoW64 archive, copied into the APK unchanged after SHA-256 and size verification.
 - **Graphics payload:** packaged DXVK 2.7 and VKD3D-Proton 3.2 Windows DLLs and notices. WineD3D is provided by Wine itself.
 - **Display and audio:** embedded X11 source integration and the app's PipeWire/AAudio host path.
@@ -24,7 +24,7 @@ The Wine package is 693,214,606 bytes and its expected SHA-256 is recorded in `R
 ## Architecture choices and limits
 
 - Wine 11 WoW64 + Box64 is the selected x86_64 path. The classic Box86-based legacy Mobox path is not currently bundled.
-- The Linux guest uses glibc; the Android host executables are built for Android/Bionic.
+- The Linux guest uses its own glibc Box64 binary and loader; Android/Bionic PRoot is the only separately packaged host runtime executable. Do not bind Android `/system` or a Bionic Box64 over guest paths.
 - PRoot provides the guest filesystem view without requiring root.
 - The app embeds its display/input integration rather than requiring a separate Termux:X11 APK.
 - DXVK/VKD3D DLL payloads can be included in the APK, but that alone does not prove an operational guest Vulkan path. Mali support must be measured on the target device. Turnip is not a generic Mali driver.

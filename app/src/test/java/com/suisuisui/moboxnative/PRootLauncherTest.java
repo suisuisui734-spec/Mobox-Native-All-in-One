@@ -71,6 +71,23 @@ public class PRootLauncherTest {
         assertTrue(root.mkdir());
         PRootLauncher.buildCommand(binary,root,"/",Collections.emptyList());
     }
+    @Test public void doesNotOverlayAndroidHostSystemIntoLinuxGuest() throws Exception {
+        File dir=java.nio.file.Files.createTempDirectory("proot-guest-isolation").toFile();
+        File binary=new File(dir,"proot");
+        assertTrue(binary.createNewFile());
+        assertTrue(binary.setExecutable(true));
+        File root=new File(dir,"guest");
+        assertTrue(root.mkdir());
+
+        List<String> args=PRootLauncher.buildCommand(binary,root,"/",
+                Collections.singletonList("/usr/local/bin/box64"));
+
+        assertFalse(args.contains("/system"));
+        assertFalse(args.contains("/apex"));
+        assertFalse(args.contains("/vendor"));
+        assertEquals("/usr/local/bin/box64", args.get(args.size()-1));
+    }
+
     @Test public void configuresWritableHostTempDirectoryForProot() throws Exception {
         File root=java.nio.file.Files.createTempDirectory("proot-host-tmp").toFile();
         File temp=new File(root,"private-temp");

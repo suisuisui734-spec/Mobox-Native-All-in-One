@@ -25,8 +25,8 @@ public final class RuntimeBundle {
     public File proot() { return new File(nativeLibraryDirectory, "libproot.so"); }
     public File linuxRoot() { return linuxRoot; }
     public File wineRoot() { return wineRoot; }
-    /** Android/Bionic Box64 host executable, mounted into the ARM64 glibc guest. */
-    public File box64() { return new File(nativeLibraryDirectory, "libbox64.so"); }
+    /** ARM64/glibc Box64 executable supplied by the Linux guest rootfs. */
+    public File box64() { return new File(linuxRoot, "usr/local/bin/box64"); }
     public File wine64() { return new File(wineRoot, "usr/lib/wine/wine64"); }
     public File wineboot() { return new File(wineRoot, "usr/lib/wine/x86_64-windows/wineboot.exe"); }
 
@@ -43,11 +43,14 @@ public final class RuntimeBundle {
     }
 
     private boolean isCompleteLayout() {
+        File guestLoader = new File(linuxRoot, "lib/ld-linux-aarch64.so.1");
         return linuxRoot.isDirectory()
                 && proot().isFile() && proot().canRead() && proot().canExecute()
                 && ElfBinaryInspector.isAarch64Executable(proot())
                 && box64().isFile() && box64().canRead() && box64().canExecute()
                 && ElfBinaryInspector.isAarch64Executable(box64())
+                && guestLoader.isFile() && guestLoader.canRead() && guestLoader.canExecute()
+                && ElfBinaryInspector.isAarch64Executable(guestLoader)
                 && WineRuntimeManager.isValidRoot(wineRoot, wineRoot.getParentFile().getName())
                 && wine64().canExecute()
                 && ElfBinaryInspector.isPeX64Executable(wineboot());

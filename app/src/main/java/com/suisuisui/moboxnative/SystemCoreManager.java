@@ -30,8 +30,12 @@ public final class SystemCoreManager {
         return new File(context.getApplicationInfo().nativeLibraryDir, "libproot.so");
     }
 
-    public static File hostBox64(Context context) {
-        return new File(context.getApplicationInfo().nativeLibraryDir, "libbox64.so");
+    public static File guestBox64(Context context) {
+        return new File(linuxRoot(context), "usr/local/bin/box64");
+    }
+
+    public static File guestGlibcLoader(Context context) {
+        return new File(linuxRoot(context), "lib/ld-linux-aarch64.so.1");
     }
 
     public static File linuxRoot(Context context) {
@@ -52,18 +56,21 @@ public final class SystemCoreManager {
 
             File packagedProot = new File(root, "bin/proot");
             File linuxRoot = new File(root, "linux-rootfs");
-            File guestBox64 = new File(linuxRoot, "usr/local/bin/box64");
-            File glibcLoader = new File(linuxRoot, "lib/ld-linux-aarch64.so.1");
-            if (!ElfBinaryInspector.isAarch64Executable(packagedProot)) {
-                return new Report(false, "System Core PRoot component is missing or invalid.");
+            File guestBox64 = guestBox64(context);
+            File glibcLoader = guestGlibcLoader(context);
+            File androidProot = hostProot(context);
+            if (!ElfBinaryInspector.isAarch64Executable(packagedProot) || !packagedProot.canExecute()) {
+                return new Report(false, "System Core PRoot component is missing, invalid or not executable.");
             }
-            if (!linuxRoot.isDirectory() || !ElfBinaryInspector.isAarch64Executable(guestBox64)
-                    || !glibcLoader.isFile()) {
-                return new Report(false, "ARM64 glibc rootfs, loader or Box64 component is missing.");
+            if (!linuxRoot.isDirectory() || !guestBox64.isFile() || !guestBox64.canRead()
+                    || !guestBox64.canExecute() || !ElfBinaryInspector.isAarch64Executable(guestBox64)
+                    || !glibcLoader.isFile() || !glibcLoader.canRead() || !glibcLoader.canExecute()
+                    || !ElfBinaryInspector.isAarch64Executable(glibcLoader)) {
+                return new Report(false, "ARM64 glibc rootfs, executable Box64 or executable glibc loader is missing.");
             }
-            if (!ElfBinaryInspector.isAarch64Executable(hostProot(context))
-                    || !ElfBinaryInspector.isAarch64Executable(hostBox64(context))) {
-                return new Report(false, "APK host PRoot or Android/Bionic Box64 executable is missing or invalid.");
+            if (!androidProot.isFile() || !androidProot.canExecute()
+                    || !ElfBinaryInspector.isAarch64Executable(androidProot)) {
+                return new Report(false, "APK Android/Bionic PRoot executable is missing or invalid.");
             }
 
             File marker = new File(root, ".system-core-ready");
@@ -116,10 +123,13 @@ public final class SystemCoreManager {
             File linuxRoot = new File(staging, "linux-rootfs");
             File guestBox64 = new File(linuxRoot, "usr/local/bin/box64");
             File glibcLoader = new File(linuxRoot, "lib/ld-linux-aarch64.so.1");
-            if (!ElfBinaryInspector.isAarch64Executable(packagedProot)
+            if (!ElfBinaryInspector.isAarch64Executable(packagedProot) || !packagedProot.canExecute()
+                    || !guestBox64.isFile() || !guestBox64.canRead() || !guestBox64.canExecute()
                     || !ElfBinaryInspector.isAarch64Executable(guestBox64)
-                    || !glibcLoader.isFile()) {
-                throw new IllegalStateException("System Core PRoot, glibc loader or Box64 validation failed.");
+                    || !glibcLoader.isFile() || !glibcLoader.canRead() || !glibcLoader.canExecute()
+                    || !ElfBinaryInspector.isAarch64Executable(glibcLoader)) {
+                throw new IllegalStateException(
+                        "System Core PRoot, executable ARM64/glibc Box64 or executable glibc loader validation failed.");
             }
 
             File marker = new File(staging, ".system-core-ready");
