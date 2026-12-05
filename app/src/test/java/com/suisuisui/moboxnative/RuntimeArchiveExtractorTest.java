@@ -285,4 +285,109 @@ public class RuntimeArchiveExtractorTest {
         }
     }
 
+    private File tarWithRegularFileThenSelfHardLink(File dir, String name) throws Exception {
+        File f = new File(dir, name);
+        try (TarArchiveOutputStream out = new TarArchiveOutputStream(new FileOutputStream(f))) {
+            byte[] data = "persisted-runtime-metadata".getBytes("UTF-8");
+            TarArchiveEntry regular = new TarArchiveEntry("var/log/example.log");
+            regular.setSize(data.length);
+            regular.setMode(0644);
+            out.putArchiveEntry(regular);
+            out.write(data);
+            out.closeArchiveEntry();
+
+            TarArchiveEntry selfHardLink = new TarArchiveEntry(
+                    "var/log/example.log", org.apache.commons.compress.archivers.tar.TarConstants.LF_LINK);
+            selfHardLink.setLinkName("var/log/example.log");
+            out.putArchiveEntry(selfHardLink);
+            out.closeArchiveEntry();
+            out.finish();
+        }
+        return f;
+    }
+
+    private File tarWithHardLinkToDifferentPath(File dir, String name) throws Exception {
+        File f = new File(dir, name);
+        try (TarArchiveOutputStream out = new TarArchiveOutputStream(new FileOutputStream(f))) {
+            byte[] data = "original".getBytes("UTF-8");
+            TarArchiveEntry regular = new TarArchiveEntry("safe/original");
+            regular.setSize(data.length);
+            regular.setMode(0644);
+            out.putArchiveEntry(regular);
+            out.write(data);
+            out.closeArchiveEntry();
+
+            TarArchiveEntry hardLink = new TarArchiveEntry(
+                    "safe/copy", org.apache.commons.compress.archivers.tar.TarConstants.LF_LINK);
+            hardLink.setLinkName("safe/original");
+            out.putArchiveEntry(hardLink);
+            out.closeArchiveEntry();
+            out.finish();
+        }
+        return f;
+    }
+
+    private void deleteTestTree(Path root) throws IOException {
+        if (!Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
+            Path[] all = paths.sorted(java.util.Comparator.reverseOrder()).toArray(Path[]::new);
+            for (Path path : all) Files.deleteIfExists(path);
+        }
+    }
+
+    @Test public void ignoresSelfHardLinkDuplicateAfterRegularFile() throws Exception {
+        File temp = Files.createTempDirectory("mobox-tar-self-file").toFile();
+        File root = RuntimeArchiveExtractor.extractTar(
+                tarWithRegularFileThenSelfHardLink(temp, "self-file.tar"), new File(temp, "root"));
+
+        assertEquals("persisted-runtime-metadata", new String(
+                Files.readAllBytes(new File(root, "var/log/example.log").toPath()), "UTF-8"));
+    }
+
+    @Test public void rejectsHardLinkToDifferentPath() throws Exception {
+        File temp = Files.createTempDirectory("mobox-tar-hardlink-other").toFile();
+        File target = new File(temp, "root");
+        try {
+            RuntimeArchiveExtractor.extractTar(
+                    tarWithHardLinkToDifferentPath(temp, "hardlink-other.tar"), target);
+            fail("Arbitrary hard links must remain rejected");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("Unsupported TAR hard-link entry"));
+            assertFalse(target.exists());
+            assertFalse(new File(temp, "root.staging").exists());
+        }
+    }
+
+    @Test public void extractsThePinnedWineArchiveInFullRuntimeCi() throws Exception {
+        String assetPath = System.getProperty("mobox.bundledWineAsset");
+        org.junit.Assume.assumeTrue("The large Wine asset is supplied by the full-runtime CI build",
+                assetPath != null && !assetPath.isEmpty() && new File(assetPath).isFile());
+
+        File archive = new File(assetPath);
+        File temp = Files.createTempDirectory("mobox-wine11-real-archive").toFile();
+        File tarFile = new File(temp, "wine11.tar");
+        try {
+            Process decompressor = new ProcessBuilder("zstd", "-d", "-q", "-f",
+                    archive.getAbsolutePath(), "-o", tarFile.getAbsolutePath())
+                    .redirectErrorStream(true).start();
+            byte[] output;
+            try (InputStream in = decompressor.getInputStream();
+                 ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                output = bytes.toByteArray();
+            }
+            int exit = decompressor.waitFor();
+            assertEquals("zstd decompression failed: " + new String(output, "UTF-8"), 0, exit);
+            assertTrue("decompressed TAR file is missing", tarFile.isFile() && tarFile.length() > 0);
+
+            File root = RuntimeArchiveExtractor.extractTar(tarFile, new File(temp, "root"));
+            assertTrue("Wine 11 root failed manifest/binary validation",
+                    WineRuntimeManager.isValidRoot(root, "11.0"));
+        } finally {
+            deleteTestTree(temp.toPath());
+        }
+    }
+
 }
