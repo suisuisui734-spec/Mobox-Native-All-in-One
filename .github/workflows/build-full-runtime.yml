@@ -168,6 +168,8 @@ jobs:
           zstd -t "$OUTPUT"
           echo "=== Wine archive type metadata for var/lock and run/lock ==="
           tar --zstd -tvf "$OUTPUT" | grep -E '(^|[[:space:]])\.?/?(var/lock|run/lock)([/[:space:]]|$| ->)' || true
+          echo "=== All Wine archive hard-link headers ==="
+          tar --zstd -tvf "$OUTPUT" | awk '$1 ~ /^h/ { print; count++ } END { print "Total hard-link headers:", count+0 }'
           echo "=== End Wine archive metadata ==="
           tar --zstd -tf "$OUTPUT" | grep -Fx 'usr/lib/wine/wine64' >/dev/null
           tar --zstd -tf "$OUTPUT" | grep -Fx 'mobox-runtime.json' >/dev/null
